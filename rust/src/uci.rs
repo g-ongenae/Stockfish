@@ -24,7 +24,9 @@ mod bench;
 mod diagnostics;
 mod output;
 
-pub use output::{format_score, on_bestmove, on_iter, on_update_full, on_update_no_moves, print_info_string, to_cp, wdl};
+pub use output::{
+    format_score, on_bestmove, on_iter, on_update_full, on_update_no_moves, print_info_string, to_cp, wdl,
+};
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
