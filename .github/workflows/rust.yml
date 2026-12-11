@@ -51,6 +51,12 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Check the Rust code line limit
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cloc
+          python3 .github/ci/check-rust-loc.py
       - name: Toolchain
         run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
       # rustfmt.toml gives the style of the crate (120 columns).
