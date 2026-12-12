@@ -8,10 +8,11 @@ the port runs `bench` at about 0.45 times the speed of the C++
 
 | Milestone | What | Status |
 | --- | --- | --- |
-| M1a | Benchmark runner | implemented in [#23](https://github.com/g-ongenae/Stockfish/pull/23) |
+| M1a | Benchmark runner | merged in [#23](https://github.com/g-ongenae/Stockfish/pull/23) |
 | M1b | Fused NNUE accumulator update | complete, regression rejected |
-| M1c | NNUE propagation | proposed in [#24](https://github.com/g-ongenae/Stockfish/pull/24) |
+| M1c | NNUE propagation | merged in [#24](https://github.com/g-ongenae/Stockfish/pull/24) |
 | M2 | Profiling, native builds, PGO | x86-64 baseline measured |
+| M2a | PGO of the release build | measured, regression rejected |
 | M3 | SIMD | not started |
 | M4 | Search work | not started |
 | Gates | Bit parity on every change | standing rule |
@@ -68,11 +69,52 @@ These exploratory runs used the engine sources of fork master `5cd6f72f`,
 rustc 1.85.1, no warm-up and included startup. Other builds were active,
 so repeat on an idle machine before drawing conclusions about small gains.
 
+At fork master `c5491364` (after M1c), a gprofng profile of portable
+release `bench` attributed 35.5% of exclusive samples to propagation and
+32.8% to `apply_rows`.
+
 Remaining work
 
 - Profile on an ARMv7 board and compare per-target builds.
-- Profile-guided optimisation of the release build.
 - Bounds checks on history and table indices in the hot paths.
+
+## M2a: profile-guided optimisation
+
+Profile-guided optimisation made the portable release build slower, so no
+PGO tooling was kept. The experiment used rustc 1.85.1 (LLVM 19.1.7) and
+`llvm-profdata-19`, with the sources of `c5491364`. All three builds used
+`cargo build --release --target x86_64-unknown-linux-gnu`, which keeps
+`RUSTFLAGS` away from the build script:
+
+- an instrumented build (`-Cprofile-generate`);
+- a control build without extra flags;
+- a PGO build (`-Cprofile-use`).
+
+The instrumented build was trained on 200 Lichess positions to depth 12
+(2,926,967 nodes). These were every 20th FEN of
+`tests/differential/sample/standard.fen.gz`, without any position of
+`bench` (including those reached after its `moves`).
+
+On the standard `bench` with `bench_compare.py`, using the C++ oracle as
+reference, one warm-up and four interleaved rounds on the Pentium G3450:
+
+| Build | nps (engine) | nps (CPU) | wall s |
+| --- | --- | --- | --- |
+| control | 194,526 | 196,697 | 17.911 |
+| PGO | 184,651 | 186,709 | 18.868 |
+
+These are medians. PGO / control was 0.949 on all three measures, and
+every PGO run was slower than every control run. All runs searched
+3,464,885 nodes.
+
+As a diagnostic, and not as a candidate, the build was also trained on
+`bench` itself. It still ran at 0.943 times the control (three noisy
+rounds while other jobs were running). The training set is therefore not
+the cause.
+
+Revisit with a newer rustc or LLVM, on another target such as ARMv7, or
+after M3 changes the hot loops. Always measure against a control build
+with identical flags.
 
 ## M3: SIMD
 
