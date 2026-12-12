@@ -13,7 +13,8 @@ Hash 16 are the defaults of 'bench', whose signature 3464885 every engine
 must give (--expect-nodes); at another depth the engines must only agree
 with each other. Each engine first runs --warmup times (discarded), then
 --rounds rounds run each engine once, the order rotating from round to
-round so that no engine always runs first or right after another.
+round. With three engines, reverse the rotation after three rounds so each
+ordered pair occurs equally often within rounds over a six-round cycle.
 
 For each engine the report gives, over the rounds, the median, min and max
 of the nodes per second the engine prints (its own wall clock, search only),
@@ -86,7 +87,9 @@ def run_once(exe, args):
 
 def order(names, rnd):
     """The engines of round rnd: rotated by one each round."""
-    k = rnd % len(names)
+    cycle, k = divmod(rnd, len(names))
+    if len(names) == 3 and cycle % 2:
+        names = names[::-1]
     return names[k:] + names[:k]
 
 
@@ -135,13 +138,18 @@ def report(engines, summary, args, nodes, out=sys.stdout):
         p(f"{label:20} nps {nps:.3f}  CPU nps {cpu:.3f}  wall {wall:.3f}")
 
 
+def executable_path(path):
+    # Keep symlink/.. components for the OS to resolve, and avoid PATH lookup.
+    return os.path.join(os.getcwd(), path)
+
+
 def parse_args(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ref", type=os.path.abspath, required=True, help="the C++ reference binary")
-    ap.add_argument("--port", type=os.path.abspath, required=True, help="the Rust port binary")
-    ap.add_argument("--candidate", type=os.path.abspath, help="a third binary, compared with both")
-    ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--ref", type=executable_path, required=True, help="the C++ reference binary")
+    ap.add_argument("--port", type=executable_path, required=True, help="the Rust port binary")
+    ap.add_argument("--candidate", type=executable_path, help="a third binary, compared with both")
+    ap.add_argument("--rounds", type=int, default=6)
     ap.add_argument("--warmup", type=int, default=1, help="discarded runs per engine before the rounds")
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
     ap.add_argument("--hash", type=int, default=DEFAULT_HASH)

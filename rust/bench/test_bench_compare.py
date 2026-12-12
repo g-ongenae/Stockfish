@@ -3,6 +3,7 @@
 the arguments each run gets, the interleaving and warm-ups, the node checks,
 the medians and ratios. Run with: python3 bench/test_bench_compare.py"""
 
+from collections import Counter
 import io
 import json
 import os
@@ -59,8 +60,14 @@ class BenchCompareTest(unittest.TestCase):
 
     def test_order_rotates(self):
         names = ["ref", "port", "candidate"]
-        self.assertEqual([bc.order(names, r) for r in range(4)],
-                         [names, ["port", "candidate", "ref"], ["candidate", "ref", "port"], names])
+        orders = [bc.order(names, r) for r in range(6)]
+        self.assertEqual(bc.order(names, 6), names)
+        for column in zip(*orders):
+            self.assertEqual(Counter(column), Counter(names * 2))
+        pairs = Counter(pair for row in orders for pair in zip(row, row[1:]))
+        self.assertEqual(pairs, Counter({(a, b): 2 for a in names for b in names if a != b}))
+        self.assertEqual([bc.order(names[:2], r) for r in range(3)],
+                         [names[:2], names[:2][::-1], names[:2]])
 
     def test_interleaved_same_settings(self):
         ref, port, cand = self.fake("ref", nps=400), self.fake("port", nps=200), self.fake("cand", nps=300)
@@ -120,6 +127,16 @@ class BenchCompareTest(unittest.TestCase):
             self.assertEqual((args.ref, args.port), (ref, port))
         finally:
             os.chdir(previous)
+
+    def test_symlink_before_parent_directory(self):
+        os.makedirs(os.path.join(self.dir, "build", "subdir"))
+        os.symlink("build/subdir", os.path.join(self.dir, "link"))
+        self.fake("build/ref")
+        self.fake("ref", nodes=-1)
+        path = os.path.join(self.dir, "link", "..", "ref")
+        code, out = self.run_main("--ref", path, "--port", self.fake("port"),
+                                  "--rounds", "1", "--warmup", "0")
+        self.assertEqual(code, 0, out)
 
     def test_missing_binary(self):
         with self.assertRaises(SystemExit):
