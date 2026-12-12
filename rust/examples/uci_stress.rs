@@ -342,7 +342,14 @@ impl Session {
         }
 
         let deadline = self.deadline(if kind == "depth" || kind == "mate" { 240.0 } else { 60.0 });
-        let lines = self.engine.until("bestmove", deadline)?;
+        let lines = self.engine.until("bestmove", deadline).map_err(|e| {
+            format!(
+                "{e}\n  search {}: Threads {}, MultiPV {}, stopped {stopped}\n  after: {go}\n  position: {cmd}",
+                self.stats.searches + 1,
+                self.threads,
+                self.multipv
+            )
+        })?;
         self.engine.ready(self.deadline(30.0))?;
 
         let search = Search { pos, tp, extra_moves: extra, go, kind, searchmoves, stopped };
