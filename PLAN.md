@@ -138,6 +138,25 @@ second rose 4.3%. The C++ oracle reached 352,588 nodes/s. All runs searched
 3,464,885 nodes. The benchmark ran on CPU 0 while a search-trace check ran
 on CPU 1. Measure on 32-bit hardware before assuming the same benefit there.
 
+## M3b and M3c: SSE4.1 experiments
+
+The accumulator already uses vector instructions in the linked release
+binary. Combining adjacent weights in 16-bit lanes reduced engine throughput
+by 2.1%. Restricting that change to updates with at least 16 rows gave no
+measurable gain over four interleaved rounds. Keep the existing accumulator.
+
+[PR #28](https://github.com/g-ongenae/Stockfish/pull/28) adds an x86-64
+SSE4.1 path for the 32-output sparse layer. It widens signed weights and
+processes two nonzero columns per multiply-add. The default build keeps
+the portable implementation.
+
+On a Pentium G3450 with rustc 1.85.1, both Rust builds used
+`RUSTFLAGS='-C target-feature=+ssse3,+sse4.1,+popcnt'`. With one warm-up
+and four interleaved rounds pinned to CPU 0, median engine throughput
+rose from 236,028 nodes/s on `a14129c1` to 253,532 on `8157eaca` (+7.4%).
+Throughput per CPU second rose 6.2%. The C++ oracle reached 376,288 nodes/s.
+All runs searched 3,464,885 nodes. Other architectures remain unmeasured.
+
 ## M3: SIMD
 
 SSE2/SSSE3/SSE4.1 and NEON paths for the accumulator and the network layers,

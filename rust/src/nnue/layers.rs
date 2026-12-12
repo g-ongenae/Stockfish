@@ -1,4 +1,4 @@
-//! Port of `src/nnue/layers/`: the scalar paths of the layers of the stack.
+//! Portable network layers and an x86-64 SSE4.1 kernel for the sparse layer.
 //! With the integer widths of C++ (u8 inputs, i8 weights, i32 sums that cannot
 //! overflow at these sizes), the SIMD paths of C++ give the same values.
 

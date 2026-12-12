@@ -1,8 +1,8 @@
 //! Port of `src/nnue/`: the NNUE evaluation at this commit.
 //!
-//! Only the portable scalar path of the C++ code is ported (its `#else`
-//! branches, without `VECTOR`). All the arithmetic is on integers of fixed
-//! widths: the accumulators are `i16` updated with wrapping additions of `i8`
+//! The portable path follows the C++ scalar arithmetic. On x86-64 builds
+//! targeting SSE4.1, the first sparse layer can process columns in pairs.
+//! The accumulators are `i16` updated with wrapping additions of `i8`
 //! weights, as the C++ scalar and SIMD paths do, so their values do not depend
 //! on the order of the updates; the layers use `i32` sums and the activations
 //! saturate as in C++. Nothing depends on the width of `usize` beyond the 32

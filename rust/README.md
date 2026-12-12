@@ -201,9 +201,12 @@ Elsewhere, download it into `src/` and link that:
   through a small emulation of `std::istringstream` (sticky failure, `noskipws`
   character reads, saturating integers), including the error messages.
 - **No dependencies.** The JSON output is written by hand.
-- **The NNUE port is the scalar path of C++, and nothing else.** No SIMD, no
-  `unsafe`, no `cfg` on the CPU except the tile size below. The integer widths
-  are those of C++: `i16` accumulators updated with wrapping additions of `i8`
+- **NNUE arithmetic.** The default build uses portable Rust. On x86-64
+  builds compiled with SSE4.1, the 32-output sparse layer processes pairs
+  of nonzero columns with `pmaddwd`. Its intrinsics and `unsafe` code are
+  confined to [sse41.rs](src/nnue/layers/sse41.rs). This is a compile-time
+  choice, so only run such a binary on a CPU supporting the selected features.
+  Both paths use `i16` accumulators updated with wrapping additions of `i8`
   weights (as every C++ path does, so the order of the updates does not change
   them), `u8` outputs of the feature transformer (`clamp(a, 0, 255) *
   clamp(b, 0, 255) / 512`), `i32` sums in the layers, the activations computed
@@ -1628,9 +1631,8 @@ without SIMD) 1.85 times from scratch and on par incrementally. Against the
 SSE4.1 build it is 1.4 times slower from scratch and 1.9 times slower
 incrementally: that build uses hand-written SSE for everything, in particular
 the first layer (sparse `maddubs` over the non-zero inputs) and the
-accumulator updates (two rows per instruction, tiles in registers). A SIMD
-path in the port would be the place to close that gap, not done: the target
-CPUs have no SIMD.
+accumulator updates (two rows per instruction, tiles in registers). These measurements predate the optional SSE4.1 sparse
+layer. See [the performance plan](../PLAN.md) for its search benchmark.
 
     cargo build --release -j2 --example nnue_bench
     target/release/examples/nnue_bench nn-18cd32e11a9c.nnue positions.fen lines.txt
