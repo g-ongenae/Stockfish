@@ -1,10 +1,10 @@
 # Plan: speed of the Rust port
 
-Goal: make the Rust port (`rust/`) fast on low-capability devices while it
-stays bit-identical to the C++ engine at `43e01e07` (bench 3464885). Today
-the port runs `bench` at about 0.45 times the speed of the C++
-`x86-64-sse41-popcnt` build on the development machine (`rust/README.md`,
-"Speed"). Status is kept up to date here by hand.
+The Rust port targets low-capability devices and must stay bit-identical
+to the C++ engine at `43e01e07` (bench 3464885). At `c5491364`, portable
+Rust reached about 52% of the optimized
+C++ oracle's throughput on the Pentium G3450 (194,526 versus 376,864
+nodes/s in the M2a comparison).
 
 | Milestone | What | Status |
 | --- | --- | --- |
@@ -13,7 +13,9 @@ the port runs `bench` at about 0.45 times the speed of the C++
 | M1c | NNUE propagation | merged in [#24](https://github.com/g-ongenae/Stockfish/pull/24) |
 | M2 | Profiling, native builds, PGO | x86-64 baseline measured |
 | M2a | PGO of the release build | measured, regression rejected |
-| M3 | SIMD | not started |
+| M2b | Move scoring and history | no clear gain |
+| M3a | Word-level NNUE input detection | proposed in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
+| M3 | Target-specific SIMD | not started |
 | M4 | Search work | not started |
 | Gates | Bit parity on every change | standing rule |
 | Stretch | 2x the optimized C++ | not started |
@@ -76,19 +78,17 @@ release `bench` attributed 35.5% of exclusive samples to propagation and
 Remaining work
 
 - Profile on an ARMv7 board and compare per-target builds.
-- Bounds checks on history and table indices in the hot paths.
+- Revisit history indexing if profiling shows a larger cost on another target.
 
 ## M2a: profile-guided optimisation
 
-Profile-guided optimisation made the portable release build slower, so no
-PGO tooling was kept. The experiment used rustc 1.85.1 (LLVM 19.1.7) and
+Profile-guided optimisation made the portable release build slower, so the
+build remains unchanged. The experiment used rustc 1.85.1 (LLVM 19.1.7) and
 `llvm-profdata-19`, with the sources of `c5491364`. All three builds used
 `cargo build --release --target x86_64-unknown-linux-gnu`, which keeps
-`RUSTFLAGS` away from the build script:
-
-- an instrumented build (`-Cprofile-generate`);
-- a control build without extra flags;
-- a PGO build (`-Cprofile-use`).
+`RUSTFLAGS` away from the build script. The instrumented
+build used `-Cprofile-generate`, the control used no extra flags and
+the PGO build used `-Cprofile-use`.
 
 The instrumented build was trained on 200 Lichess positions to depth 12
 (2,926,967 nodes). These were every 20th FEN of
@@ -96,25 +96,47 @@ The instrumented build was trained on 200 Lichess positions to depth 12
 `bench` (including those reached after its `moves`).
 
 On the standard `bench` with `bench_compare.py`, using the C++ oracle as
-reference, one warm-up and four interleaved rounds on the Pentium G3450:
+reference, we ran one warm-up and four interleaved rounds on the Pentium G3450.
 
 | Build | nps (engine) | nps (CPU) | wall s |
 | --- | --- | --- | --- |
 | control | 194,526 | 196,697 | 17.911 |
 | PGO | 184,651 | 186,709 | 18.868 |
 
-These are medians. PGO / control was 0.949 on all three measures, and
-every PGO run was slower than every control run. All runs searched
-3,464,885 nodes.
+Both median throughput measures fell to 94.9% of the control and median
+wall time rose by 5.3%. Every measured PGO run was slower than every
+control run. All runs searched 3,464,885 nodes.
 
-As a diagnostic, and not as a candidate, the build was also trained on
-`bench` itself. It still ran at 0.943 times the control (three noisy
-rounds while other jobs were running). The training set is therefore not
-the cause.
+Training on `bench` itself also produced a slowdown (94.3% of the control's
+engine-reported throughput in three noisy rounds with concurrent jobs). This diagnostic
+does not establish why PGO regressed.
 
 Revisit with a newer rustc or LLVM, on another target such as ARMv7, or
 after M3 changes the hot loops. Always measure against a control build
 with identical flags.
+
+## M2b: history access in move scoring
+
+Moving the pawn-history lookup outside the quiet-move loop and sizing
+the threat table for every piece-type index removed checks. Across four
+interleaved pairs, median process CPU time was 17.59 seconds for master
+and 17.61 seconds for the candidate. Also fixing the size of the boxed
+continuation-history array gave 18.19 versus 18.18 seconds in a separate
+four-pair run. Both differences were within run-to-run variation, and
+some pairs overlapped other jobs. Keep the existing code.
+
+## M3a: word-level NNUE input detection
+
+[PR #26](https://github.com/g-ongenae/Stockfish/pull/26) tests eight inputs
+at a time and uses a 2 KiB lookup table to list nonzero indices. It keeps
+the same dot products and handles any trailing bytes individually.
+
+On the Pentium G3450, one warm-up and three interleaved rounds of
+`bench_compare.py` gave median engine throughput of 183,852 nodes/s on
+`c5491364` and 194,198 on `3b2c2e6e` (+5.6%). Throughput per process CPU
+second rose 4.3%. The C++ oracle reached 352,588 nodes/s. All runs searched
+3,464,885 nodes. The benchmark ran on CPU 0 while a search-trace check ran
+on CPU 1. Measure on 32-bit hardware before assuming the same benefit there.
 
 ## M3: SIMD
 
