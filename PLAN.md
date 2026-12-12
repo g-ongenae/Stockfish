@@ -14,8 +14,8 @@ nodes/s in the M2a comparison).
 | M2 | Profiling, native builds, PGO | x86-64 baseline measured |
 | M2a | PGO of the release build | measured, regression rejected |
 | M2b | Move scoring and history | no clear gain |
-| M3a | Word-level NNUE input detection | proposed in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
-| M3 | Target-specific SIMD | not started |
+| M3a | Word-level NNUE input detection | merged in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
+| M3 | Target-specific SIMD | SSE CI job proposed; accumulator and sparse propagation experiments pending |
 | M4 | Search work | not started |
 | Gates | Bit parity on every change | standing rule |
 | Stretch | 2x the optimized C++ | not started |
@@ -142,6 +142,17 @@ on CPU 1. Measure on 32-bit hardware before assuming the same benefit there.
 
 SSE2/SSSE3/SSE4.1 and NEON paths for the accumulator and the network layers,
 with the scalar path kept and checked as the reference.
+
+- CI: the `sse41` job of `.github/workflows/rust.yml` builds the port with
+  `RUSTFLAGS='-C target-feature=+ssse3,+sse4.1,+popcnt'` in `target/sse41`,
+  checks that the compiler line lists the features, and runs `cargo test
+  --release`, the differential sample (`nnue` and `eval` among the members)
+  and the bench signature. The `lint` job runs clippy on the same build. The
+  portable checks are unchanged. The job checks outputs only, not speed.
+- Pending: SSSE3/SSE4.1 accumulator updates, measured against the
+  portable build. Results to be added.
+- Pending: SSSE3/SSE4.1 sparse propagation of the first layer, measured
+  against the portable build. Results to be added.
 
 ## M4: search work
 

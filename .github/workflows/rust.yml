@@ -75,6 +75,13 @@ jobs:
       - name: cargo clippy --features counter32,thread_idx_offset
         if: always()
         run: cargo clippy --all-targets --locked --features counter32,thread_idx_offset -- -D warnings
+      # the SSE build of the sse41 job below, in a target directory of its
+      # own: RUSTFLAGS set for this step only
+      - name: cargo clippy, SSSE3, SSE4.1 and popcnt
+        if: always()
+        env:
+          RUSTFLAGS: -C target-feature=+ssse3,+sse4.1,+popcnt
+        run: cargo clippy --all-targets --locked --target-dir target/sse41 -- -D warnings
 
   native:
     name: x86-64
@@ -329,6 +336,61 @@ jobs:
           EXE=$PWD/target/magic32/release/stockfish ../.github/ci/verify-sample.sh sample --fields "$DUMP_FIELDS"
       - name: Perft with magic32, full depths
         run: ./perft.sh target/magic32/release/stockfish
+
+  # The port built for SSSE3, SSE4.1 and popcnt, the instruction set of the
+  # C++ x86-64-sse41-popcnt build, next to the portable build of the native
+  # job (which keeps every check above). RUSTFLAGS is set on the steps that
+  # build, never for the workflow, and the build has a target directory of
+  # its own. No timing: the same outputs as the portable build.
+  sse41:
+    name: x86-64, SSSE3, SSE4.1 and popcnt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SSE_RUSTFLAGS: -C target-feature=+ssse3,+sse4.1,+popcnt
+      SSE_TARGET_DIR: target/sse41
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      # the binary would die on an illegal instruction otherwise: fail
+      # clearly instead
+      - name: The runner has SSSE3, SSE4.1 and popcnt
+        run: |
+          for f in ssse3 sse4_1 popcnt; do
+            grep -qw "$f" /proc/cpuinfo || { echo "::error::the runner's CPU lacks $f"; exit 1; }
+          done
+          echo "ssse3, sse4_1 and popcnt present"
+      - name: Toolchain
+        run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal
+      - name: Build
+        run: RUSTFLAGS="$SSE_RUSTFLAGS" cargo build --release --locked --target-dir $SSE_TARGET_DIR
+      # every unit test, the NNUE ones (nonzero inputs, sparse propagation)
+      # among them
+      - name: cargo test
+        run: RUSTFLAGS="$SSE_RUSTFLAGS" cargo test --release --locked --target-dir $SSE_TARGET_DIR
+
+      # nnue and eval need the network: the port looks for it in the working
+      # directory, rust/, from which the harness runs every target
+      - uses: ./.github/actions/nnue
+      - name: Network for the port
+        run: ln -sf ../src/nn-*.nnue . && ls -lL nn-*.nnue
+      # the compiler line names the features the build was made with
+      # (src/misc.rs, compiler_info)
+      - name: The binary is built with SSSE3, SSE4.1 and popcnt
+        run: |
+          out=$(echo compiler | $SSE_TARGET_DIR/release/stockfish)
+          echo "$out"
+          for f in SSE41 SSSE3 POPCNT; do
+            echo "$out" | grep -qw "$f" || { echo "::error::$f missing from the compiler line"; exit 1; }
+          done
+      - name: Differential sample (nnue and eval among the members)
+        run: |
+          . ./differential.env
+          test -n "$DUMP_FIELDS"
+          EXE=$PWD/$SSE_TARGET_DIR/release/stockfish ../.github/ci/verify-sample.sh sample --fields "$DUMP_FIELDS"
+      - name: Bench signature
+        run: ./search_check.sh bench $SSE_TARGET_DIR/release/stockfish
 
   emulated:
     name: ${{ matrix.name }}
