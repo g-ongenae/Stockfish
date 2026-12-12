@@ -98,17 +98,27 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransformSpar
         write_i8s(stream, &dense)
     }
 
-    /// Skips the zero inputs, as `affine_transform_non_ssse3` does.
+    /// Skips the zero inputs, as `affine_transform_non_ssse3` does, but
+    /// lists the indices of the others first without branching, as
+    /// `find_nnz` of the SSSE3 path does: about 70% of the inputs are zeros,
+    /// in no predictable order. The sums are exact, so the values are the same.
     #[inline]
     pub fn propagate(&self, input: &[u8], output: &mut [i32; OUT]) {
+        const { assert!(IN <= u16::MAX as usize + 1) };
+        let input: &[u8; IN] = input[..IN].try_into().unwrap();
+        let mut nnz = [0u16; IN];
+        let mut count = 0;
+        for (i, &x) in input.iter().enumerate() {
+            nnz[count] = i as u16;
+            count += (x != 0) as usize;
+        }
         *output = self.biases;
-        for (i, &x) in input[..IN].iter().enumerate() {
-            if x != 0 {
-                let x = x as i32;
-                let column: &[i8; OUT] = self.weights[i * OUT..(i + 1) * OUT].try_into().unwrap();
-                for (out, &w) in output.iter_mut().zip(column) {
-                    *out += w as i32 * x;
-                }
+        for &i in &nnz[..count] {
+            let i = i as usize;
+            let x = input[i] as i32;
+            let column: &[i8; OUT] = self.weights[i * OUT..(i + 1) * OUT].try_into().unwrap();
+            for (out, &w) in output.iter_mut().zip(column) {
+                *out += w as i32 * x;
             }
         }
     }
@@ -148,4 +158,41 @@ pub fn write_i16s<W: std::io::Write>(stream: &mut W, values: &[i16]) -> std::io:
 pub fn write_i32s<W: std::io::Write>(stream: &mut W, values: &[i32]) -> std::io::Result<()> {
     let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
     stream.write_all(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sparse layer gives the dot products of the dense definition, for
+    /// inputs with zeros in runs and alone, at the ends included.
+    #[test]
+    fn sparse_input_matches_the_dense_sums() {
+        const IN: usize = 64;
+        const OUT: usize = 8;
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let biases: [i32; OUT] = std::array::from_fn(|_| next() as i32 >> 8);
+        let weights: Box<[i8]> = (0..IN * OUT).map(|_| next() as i8).collect();
+        let layer = AffineTransformSparseInput::<IN, IN, OUT> { biases, weights };
+        for round in 0..200 {
+            let input: [u8; IN] = std::array::from_fn(|i| match round % 4 {
+                0 if i < IN - 1 => 0,
+                1 => (next() % 3 == 0) as u8 * next() as u8,
+                2 if i % 5 != 0 => 0,
+                _ => next() as u8,
+            });
+            let mut output = [0i32; OUT];
+            layer.propagate(&input, &mut output);
+            for (o, &out) in output.iter().enumerate() {
+                let dense: i32 = (0..IN).map(|i| layer.weights[i * OUT + o] as i32 * input[i] as i32).sum();
+                assert_eq!(out, biases[o] + dense, "round {round}, output {o}");
+            }
+        }
+    }
 }
