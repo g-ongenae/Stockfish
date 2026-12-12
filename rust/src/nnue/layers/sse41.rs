@@ -7,12 +7,9 @@
 //! sign-extended to i16, are interleaved, so that `pmaddwd` against the pair
 //! `(input[i], input[j])` gives `w_i * x_i + w_j * x_j` in each i32 lane. With
 //! x in 0..=255 and w in -128..=127 each product lies in -32640..=32385 and
-//! the sum in -65280..=64770: `pmaddwd` multiplies i16 by i16 into i32 and
-//! adds, which is exact for these operands (it wraps only for two products
-//! of -32768 * -32768, an i16 these operands never reach). The sums then wrap in i32 as the portable
-//! kernel's do in a release build, and addition modulo 2^32 does not depend
-//! on the order, so the outputs are those of `super::add_columns` for every
-//! input, weight and bias.
+//! the sum in -65280..=64770. Each pair therefore fits in i32. Both
+//! kernels add the contributions to the bias modulo 2^32, so grouping
+//! the products in pairs preserves the result even for extreme biases.
 
 use core::arch::x86_64::*;
 
@@ -115,18 +112,7 @@ mod tests {
                 nnz[1] = 0;
                 nnz[count - 1] = (IN - 1) as u16;
             }
-            let mut expected = biases;
-            for &i in &nnz {
-                for (o, e) in expected.iter_mut().enumerate() {
-                    *e = e.wrapping_add(weights[i as usize * OUT + o] as i32 * input[i as usize] as i32);
-                }
-            }
-            let mut output = biases;
-            add_columns(&weights, &input, &nnz, &mut output);
-            assert_eq!(output, expected, "round {round}, nnz {nnz:?}");
-            // Without wrapping, against the portable kernel itself.
-            let small = biases.map(|b| b >> 8);
-            let (mut simd, mut portable) = (small, small);
+            let (mut simd, mut portable) = (biases, biases);
             add_columns(&weights, &input, &nnz, &mut simd);
             super::super::add_columns(&weights, &input, &nnz, &mut portable);
             assert_eq!(simd, portable, "round {round}");

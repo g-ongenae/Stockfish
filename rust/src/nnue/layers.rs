@@ -1,6 +1,5 @@
 //! Portable network layers and an x86-64 SSE4.1 kernel for the sparse layer.
-//! With the integer widths of C++ (u8 inputs, i8 weights, i32 sums that cannot
-//! overflow at these sizes), the SIMD paths of C++ give the same values.
+//! Inputs are u8, weights are i8 and layer sums are i32.
 
 use super::IndexType;
 
@@ -138,6 +137,8 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransformSpar
 /// Adds `input[i]` times column `i` of `weights` (input-major, `OUT` weights
 /// per column) to `output`, for each index `i` of `nnz`: the portable kernel
 /// of the sparse layer, and the reference of the SIMD ones.
+/// A custom network can supply any i32 bias. Accumulate modulo 2^32
+/// just like the SIMD lanes, including when overflow checks are enabled.
 #[inline]
 fn add_columns<const OUT: usize>(weights: &[i8], input: &[u8], nnz: &[u16], output: &mut [i32; OUT]) {
     for &i in nnz {
@@ -145,7 +146,7 @@ fn add_columns<const OUT: usize>(weights: &[i8], input: &[u8], nnz: &[u16], outp
         let x = input[i] as i32;
         let column: &[i8; OUT] = weights[i * OUT..(i + 1) * OUT].try_into().unwrap();
         for (out, &w) in output.iter_mut().zip(column) {
-            *out += w as i32 * x;
+            *out = out.wrapping_add(w as i32 * x);
         }
     }
 }
@@ -236,6 +237,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sparse_input_wraps_extreme_biases() {
+        let mut biases = [0; 32];
+        biases[0] = i32::MAX;
+        biases[1] = i32::MIN;
+        let mut weights = vec![0; 32 * 32].into_boxed_slice();
+        weights[0] = 1;
+        weights[1] = -1;
+        let layer = AffineTransformSparseInput::<32, 32, 32> { biases, weights };
+        let mut input = [0; 32];
+        input[0] = 1;
+        let mut output = [0; 32];
+        layer.propagate(&input, &mut output);
+        assert_eq!(output[0], i32::MIN);
+        assert_eq!(output[1], i32::MAX);
     }
 
     #[test]
