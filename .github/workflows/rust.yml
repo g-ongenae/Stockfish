@@ -59,6 +59,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cloc
           python3 .github/ci/check-rust-loc.py
+      - name: Tests of bench/bench_compare.py
+        run: python3 bench/test_bench_compare.py
       - name: Toolchain
         run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
       # rustfmt.toml gives the style of the crate (120 columns).

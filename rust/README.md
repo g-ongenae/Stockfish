@@ -655,6 +655,11 @@ about 2%:
 | Rust, x86-64 baseline (the compiler may use SSE2) | 170,000 to 175,000 | |
 | C++ `general-64` (its scalar path) | 56,300 | 3.1 times slower than the port |
 
+`bench/bench_compare.py` runs such comparisons: explicit binaries (the C++
+reference, the port, an optional candidate), interleaved after warm-ups, one
+thread, the same settings, the signature checked, medians and their ratios
+(`../PLAN.md`, M1a).
+
 The gates, same machine: `verify.sh trace` (sample) 56 s against 29 s for
 `stockfish-trace`, `trace-uci` 15 s against 9.5 s; `trace-full` 15 min 0 s
 and `trace-uci-full` 3 min 49 s (the reference: about 6 and 3 minutes).
