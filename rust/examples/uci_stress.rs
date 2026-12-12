@@ -29,15 +29,19 @@
 //! keeps the searches short (at most 20,000 nodes, depth 7, 200 ms, clocks
 //! of 2 s): for emulation.
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use stockfish::movegen::MoveList;
 use stockfish::position::Position;
-use stockfish::types::*;
 use stockfish::uci;
+
+#[path = "uci_stress/judge.rs"]
+mod judge;
+#[path = "uci_stress/process.rs"]
+mod process;
+
+use judge::Search;
+use process::Engine;
 
 struct Rng(u64);
 
@@ -138,114 +142,6 @@ const POSITIONS: &[TestPosition] = &[
     p("7k/7P/6K1/8/3B4/8/8/8 b - - 0 1"),
 ];
 
-/// The engine under test, its output read by a thread into a channel.
-struct Engine {
-    child: Child,
-    stdin: ChildStdin,
-    out: Receiver<Option<String>>,
-    /// The last lines, for the report of a failure
-    log: Vec<String>,
-}
-
-impl Engine {
-    // the child is waited for by wait_exit() or by Drop
-    #[allow(clippy::zombie_processes)]
-    fn start(cmd: &[String]) -> Engine {
-        let mut child = Command::new(&cmd[0])
-            .args(&cmd[1..])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap_or_else(|e| panic!("cannot start {cmd:?}: {e}"));
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                match line {
-                    Ok(l) => {
-                        if tx.send(Some(l)).is_err() {
-                            return;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            let _ = tx.send(None);
-        });
-        Engine { child, stdin, out: rx, log: Vec::new() }
-    }
-
-    fn send(&mut self, cmd: &str) -> Result<(), String> {
-        self.log.push(format!("> {cmd}"));
-        writeln!(self.stdin, "{cmd}").and_then(|_| self.stdin.flush()).map_err(|e| format!("cannot send '{cmd}': {e}"))
-    }
-
-    /// The next line, within the deadline.
-    fn line(&mut self, deadline: Instant, waiting_for: &str) -> Result<String, String> {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match self.out.recv_timeout(left) {
-            Ok(Some(l)) => {
-                self.log.push(l.clone());
-                if self.log.len() > 400 {
-                    self.log.drain(..200);
-                }
-                Ok(l)
-            }
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => {
-                Err(format!("the engine exited, waiting for {waiting_for}"))
-            }
-            Err(RecvTimeoutError::Timeout) => Err(format!("no {waiting_for} before the deadline (hang)")),
-        }
-    }
-
-    /// Reads until a line starting with `prefix`, returns the lines read.
-    fn until(&mut self, prefix: &str, deadline: Instant) -> Result<Vec<String>, String> {
-        let mut lines = Vec::new();
-        loop {
-            let l = self.line(deadline, prefix)?;
-            let done = l.starts_with(prefix);
-            lines.push(l);
-            if done {
-                return Ok(lines);
-            }
-        }
-    }
-
-    /// `isready`, whose answer must be the very next line.
-    fn ready(&mut self, deadline: Instant) -> Result<(), String> {
-        self.send("isready")?;
-        let l = self.line(deadline, "readyok")?;
-        if l != "readyok" {
-            return Err(format!("'{l}' where readyok was expected (output after bestmove?)"));
-        }
-        Ok(())
-    }
-
-    /// Waits for the process to end after `quit`.
-    fn wait_exit(&mut self, within: Duration) -> Result<(), String> {
-        let deadline = Instant::now() + within;
-        loop {
-            if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
-                return if status.success() { Ok(()) } else { Err(format!("quit: exit status {status}")) };
-            }
-            if Instant::now() > deadline {
-                let _ = self.child.kill();
-                return Err("quit: the engine did not exit (hang)".into());
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-}
-
-impl Drop for Engine {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 #[derive(Default)]
 struct Stats {
     searches: u64,
@@ -270,17 +166,6 @@ struct Session {
     hash_list: Vec<usize>,
     light: bool,
     stats: Stats,
-}
-
-/// What a search was, to judge its output.
-struct Search<'a> {
-    pos: Position,
-    tp: &'a TestPosition,
-    extra_moves: usize,
-    go: String,
-    kind: &'static str,
-    searchmoves: Vec<String>,
-    stopped: bool,
 }
 
 impl Session {
@@ -466,138 +351,6 @@ impl Session {
         self.stats.searches += 1;
         *self.stats.by_kind.entry(kind).or_default() += 1;
         *self.stats.by_threads.entry(self.threads).or_default() += 1;
-        Ok(())
-    }
-
-    fn judge(&mut self, s: &Search, lines: &[String]) -> Result<(), String> {
-        let chess960 = s.tp.chess960;
-        let legal: Vec<Move> = MoveList::legal(&s.pos).as_slice().to_vec();
-        let words: Vec<&str> = lines.last().unwrap().split_whitespace().collect();
-        let bestmove = words.get(1).copied().unwrap_or("");
-
-        let mut last_nodes = 0u64;
-        let mut last_depth = 0;
-        let mut last_score: Option<(String, i64)> = None;
-        let mut last_pv: Vec<String> = Vec::new();
-        for l in &lines[..lines.len() - 1] {
-            if l.starts_with("bestmove") {
-                return Err(format!("two bestmove lines: {l}"));
-            }
-            let w: Vec<&str> = l.split_whitespace().collect();
-            if w.first() != Some(&"info") || w.get(1) == Some(&"string") {
-                continue;
-            }
-            let field = |name: &str| w.iter().position(|&x| x == name).map(|i| w[i + 1]);
-            if let Some(n) = field("nodes") {
-                let n: u64 = n.parse().map_err(|_| format!("bad nodes: {l}"))?;
-                if n < last_nodes {
-                    return Err(format!("nodes decrease from {last_nodes}: {l}"));
-                }
-                last_nodes = n;
-            }
-            if let Some(mpv) = field("multipv") {
-                let mpv: usize = mpv.parse().map_err(|_| format!("bad multipv: {l}"))?;
-                if mpv == 0 || mpv > self.multipv.max(1) {
-                    return Err(format!("multipv {mpv} with MultiPV {}: {l}", self.multipv));
-                }
-            }
-            if let Some(i) = w.iter().position(|&x| x == "pv") {
-                let mut p = s.pos.clone();
-                for m in &w[i + 1..] {
-                    let mv = uci::to_move(&p, m.as_bytes());
-                    if mv == Move::none() {
-                        return Err(format!("illegal move {m} in the PV: {l}"));
-                    }
-                    p.do_move(mv);
-                }
-                if w.get(i + 1).is_some() && !s.searchmoves.is_empty() && !s.searchmoves.iter().any(|x| x == w[i + 1]) {
-                    return Err(format!("PV outside searchmoves: {l}"));
-                }
-                if field("multipv") == Some("1") || field("multipv").is_none() {
-                    last_depth = field("depth").and_then(|d| d.parse().ok()).unwrap_or(0);
-                    if let Some(si) = w.iter().position(|&x| x == "score") {
-                        let v: i64 = w[si + 2].parse().map_err(|_| format!("bad score: {l}"))?;
-                        last_score = Some((w[si + 1].to_string(), v));
-                        if w[si + 1] == "cp" && v.abs() > 32000 || w[si + 1] == "mate" && v.abs() > 128 {
-                            return Err(format!("score out of range: {l}"));
-                        }
-                    }
-                    last_pv = w[i + 1..].iter().map(|x| x.to_string()).collect();
-                }
-            }
-        }
-
-        // the best move and the ponder move
-        if legal.is_empty() {
-            if bestmove != "(none)" {
-                return Err(format!("bestmove {bestmove} without a legal move"));
-            }
-            return Ok(());
-        }
-        let bm = uci::to_move(&s.pos, bestmove.as_bytes());
-        if bm == Move::none() || !legal.contains(&bm) {
-            return Err(format!("illegal bestmove: {}", lines.last().unwrap()));
-        }
-        if !s.searchmoves.is_empty() && !s.searchmoves.iter().any(|x| x == bestmove) {
-            return Err(format!("bestmove {bestmove} outside searchmoves {:?}", s.searchmoves));
-        }
-        if words.get(2) == Some(&"ponder") {
-            let mut p = s.pos.clone();
-            p.do_move(bm);
-            let pm = words.get(3).copied().unwrap_or("");
-            if uci::to_move(&p, pm.as_bytes()) == Move::none() {
-                return Err(format!("illegal ponder move: {}", lines.last().unwrap()));
-            }
-        }
-        if let Some(first) = last_pv.first() {
-            // the last PV printed is the one of the best move, except after
-            // a stop or a limit that cut the iteration printed earlier
-            let _ = first;
-        }
-        let _ = uci::move_to_string(bm, chess960);
-
-        // go nodes N: within N plus what the threads search before the
-        // main thread sees the limit and they see its stop. The main thread
-        // checks the limit every min(512, N / 1024) calls of search() (not
-        // of qsearch(), so in a tactical position many more nodes), its
-        // countdown carries over from the previous search, and the helpers
-        // search until the stop: the C++ engine searches up to 21,400 nodes
-        // for "go nodes 7706" with 1 thread in one of these positions and
-        // 42,788 with 3. The bound only catches a limit ignored; the run
-        // prints the largest excess.
-        if s.kind == "nodes" && !s.stopped {
-            let n: u64 = s.go.split_whitespace().nth(2).unwrap().parse().unwrap();
-            let allowance = 32768 + 32768 * self.threads as u64;
-            if last_nodes > n + allowance {
-                return Err(format!("go nodes {n} searched {last_nodes} with {} threads", self.threads));
-            }
-            self.stats.nodes_over.push((self.threads, n, last_nodes));
-        }
-
-        // go depth D, not stopped: the last iteration printed is D (unless
-        // the depth limit is beyond what the position allows)
-        if s.kind == "depth" && !s.stopped && s.searchmoves.is_empty() {
-            let d: i32 = s.go.split_whitespace().nth(2).unwrap().parse().unwrap();
-            if last_depth != d {
-                return Err(format!("go depth {d}: last depth printed {last_depth}"));
-            }
-        }
-
-        // known mates, when the search was not cut
-        if let Some((m, mv)) = s.tp.mate {
-            let complete = !s.stopped && (s.kind == "mate" || (s.kind == "depth" && last_depth >= 12));
-            if complete && s.extra_moves == 0 && (s.tp.searchmoves.is_none() || !s.searchmoves.is_empty()) {
-                if last_score != Some(("mate".to_string(), m as i64)) {
-                    return Err(format!("expected mate {m}, got {last_score:?}"));
-                }
-                if let Some(mv) = mv {
-                    if bestmove != mv {
-                        return Err(format!("expected bestmove {mv} for the mate, got {bestmove}"));
-                    }
-                }
-                self.stats.mates_checked += 1;
-            }
-        }
         Ok(())
     }
 }
