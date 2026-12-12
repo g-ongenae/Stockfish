@@ -98,17 +98,30 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransformSpar
         write_i8s(stream, &dense)
     }
 
-    /// Collect nonzero indices without branching on each input value.
-    /// Before each write, count <= i. Zero inputs leave count unchanged,
-    /// so the next index overwrites the unused entry.
+    /// Collect nonzero indices eight bytes at a time, without branching on
+    /// the input values. Each little-endian word gets the high bit of every
+    /// nonzero byte, folded into an 8-bit mask that selects the offsets of
+    /// those bytes from `NNZ_OFFSETS`. All eight slots are written and
+    /// `count` advances by the number of nonzero bytes. Before each word,
+    /// count <= base, so the eight slots stay within `IN`.
     #[inline]
     pub fn propagate(&self, input: &[u8], output: &mut [i32; OUT]) {
         const { assert!(IN <= u16::MAX as usize + 1) };
         let input: &[u8; IN] = input[..IN].try_into().unwrap();
         let mut nnz = [0u16; IN];
         let mut count = 0;
-        for (i, &x) in input.iter().enumerate() {
-            nnz[count] = i as u16;
+        let mut words = input.chunks_exact(8);
+        for (word, base) in words.by_ref().zip((0..).step_by(8)) {
+            let mask = nonzero_byte_mask(u64::from_le_bytes(word.try_into().unwrap()));
+            let slots: &mut [u16; 8] = (&mut nnz[count..count + 8]).try_into().unwrap();
+            for (slot, &offset) in slots.iter_mut().zip(&NNZ_OFFSETS[mask as usize]) {
+                *slot = base + offset as u16;
+            }
+            count += mask.count_ones() as usize;
+        }
+        let tail = IN - words.remainder().len();
+        for (i, &x) in words.remainder().iter().enumerate() {
+            nnz[count] = (tail + i) as u16;
             count += (x != 0) as usize;
         }
         *output = self.biases;
@@ -121,6 +134,37 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransformSpar
             }
         }
     }
+}
+
+/// The positions of the set bits of each 8-bit mask, lowest first.
+static NNZ_OFFSETS: [[u8; 8]; 256] = {
+    let mut table = [[0u8; 8]; 256];
+    let mut mask = 0;
+    while mask < 256 {
+        let (mut bit, mut n) = (0, 0);
+        while bit < 8 {
+            if (mask >> bit) & 1 != 0 {
+                table[mask][n] = bit as u8;
+                n += 1;
+            }
+            bit += 1;
+        }
+        mask += 1;
+    }
+    table
+};
+
+/// Bit k of the result is set iff byte k of `x` is nonzero, for any bytes:
+/// adding 0x7f to the low seven bits carries into the high bit iff they are
+/// nonzero, without carrying into the next byte, and `| x` adds the high bit
+/// itself. The multiply then gathers bit 8k + 7 into bit 56 + k; the partial
+/// products land on distinct bits, so nothing carries.
+#[inline]
+fn nonzero_byte_mask(x: u64) -> u8 {
+    const LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const HIGHS: u64 = !LOW7;
+    let highs = (((x & LOW7) + LOW7) | x) & HIGHS;
+    ((highs >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u8
 }
 
 /// `ClippedReLU<N, SHIFT>`: clamp(x >> SHIFT, 0, 127), the shift arithmetic.
@@ -164,6 +208,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nonzero_byte_mask_of_every_byte_value_in_every_lane() {
+        for lane in 0..8 {
+            for v in 0..=255u8 {
+                for fill in [0u8, 1, 0x7f, 0x80, 0xff] {
+                    let mut bytes = [fill; 8];
+                    bytes[lane] = v;
+                    let expected = bytes.iter().enumerate().fold(0u8, |m, (k, &b)| m | (((b != 0) as u8) << k));
+                    assert_eq!(nonzero_byte_mask(u64::from_le_bytes(bytes)), expected, "{bytes:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sparse_input_empty_and_full_at_network_width() {
         use crate::nnue::{L1, L2};
 
@@ -179,10 +237,15 @@ mod tests {
     }
 
     /// The sparse layer gives the dot products of the dense definition, for
-    /// inputs with zeros in runs and alone, at the ends included.
+    /// inputs with zeros in runs and alone, at the ends included, with and
+    /// without a tail shorter than a word.
     #[test]
     fn sparse_input_matches_the_dense_sums() {
-        const IN: usize = 64;
+        sparse_input_matches_the_dense_sums_at::<64>();
+        sparse_input_matches_the_dense_sums_at::<67>();
+    }
+
+    fn sparse_input_matches_the_dense_sums_at<const IN: usize>() {
         const OUT: usize = 8;
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut next = move || {
@@ -205,7 +268,7 @@ mod tests {
             layer.propagate(&input, &mut output);
             for (o, &out) in output.iter().enumerate() {
                 let dense: i32 = (0..IN).map(|i| layer.weights[i * OUT + o] as i32 * input[i] as i32).sum();
-                assert_eq!(out, biases[o] + dense, "round {round}, output {o}");
+                assert_eq!(out, biases[o] + dense, "width {IN}, round {round}, output {o}");
             }
         }
     }
