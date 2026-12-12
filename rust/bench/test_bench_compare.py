@@ -110,6 +110,17 @@ class BenchCompareTest(unittest.TestCase):
         code, _ = self.run_main("--ref", ref, "--port", port, "--rounds", "1", "--warmup", "0")
         self.assertEqual(code, 1)
 
+    def test_local_binary(self):
+        ref = self.fake("ref")
+        port = self.fake("port")
+        previous = os.getcwd()
+        try:
+            os.chdir(self.dir)
+            args = bc.parse_args(["--ref", "ref", "--port", "port"])
+            self.assertEqual((args.ref, args.port), (ref, port))
+        finally:
+            os.chdir(previous)
+
     def test_missing_binary(self):
         with self.assertRaises(SystemExit):
             bc.parse_args(["--ref", os.path.join(self.dir, "none"), "--port", self.fake("port")])

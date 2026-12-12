@@ -78,7 +78,9 @@ def run_once(exe, args):
     cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
     r["cpu_s"] = cpu
     r["wall_s"] = wall
-    r["cpu_nps"] = r["nodes"] / cpu if cpu > 0 else float("nan")
+    if cpu <= 0 or r["nps"] == 0 or r["nodes"] == 0:
+        raise BenchError(f"{exe}: no measurable throughput")
+    r["cpu_nps"] = r["nodes"] / cpu
     return r
 
 
@@ -136,17 +138,18 @@ def report(engines, summary, args, nodes, out=sys.stdout):
 def parse_args(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ref", required=True, help="the C++ reference binary")
-    ap.add_argument("--port", required=True, help="the Rust port binary")
-    ap.add_argument("--candidate", help="a third binary, compared with both")
+    ap.add_argument("--ref", type=os.path.abspath, required=True, help="the C++ reference binary")
+    ap.add_argument("--port", type=os.path.abspath, required=True, help="the Rust port binary")
+    ap.add_argument("--candidate", type=os.path.abspath, help="a third binary, compared with both")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--warmup", type=int, default=1, help="discarded runs per engine before the rounds")
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
     ap.add_argument("--hash", type=int, default=DEFAULT_HASH)
-    ap.add_argument("--expect-nodes", type=int,
+    signature = ap.add_mutually_exclusive_group()
+    signature.add_argument("--expect-nodes", type=int,
                     help=f"nodes every engine must give (default {SIGNATURE} at depth "
                          f"{DEFAULT_DEPTH} and Hash {DEFAULT_HASH}, else none)")
-    ap.add_argument("--no-expect-nodes", action="store_true",
+    signature.add_argument("--no-expect-nodes", action="store_true",
                     help="do not check the node count against a value, only that the engines agree")
     ap.add_argument("--timeout", type=float, default=3600, help="seconds per run")
     ap.add_argument("--json", help="write every run and the summary to this file")

@@ -8,9 +8,10 @@ the port runs `bench` at about 0.45 times the speed of the C++
 
 | Milestone | What | Status |
 | --- | --- | --- |
-| M1a | Benchmark runner | in review |
+| M1a | Benchmark runner | implemented in #23, awaiting review |
 | M1b | Fused NNUE accumulator update | experiment, separate thread |
-| M2 | Profiling, native builds, PGO | not started |
+| M1c | NNUE propagation | experiment in progress |
+| M2 | Profiling, native builds, PGO | x86-64 baseline measured |
 | M3 | SIMD | not started |
 | M4 | Search work | not started |
 | Gates | Bit parity on every change | standing rule |
@@ -35,16 +36,32 @@ Full timings are run by hand on a quiet machine, for example:
 
 ## M1b: fused NNUE accumulator update
 
-Fuse the two perspectives in one pass over the rows, as C++ does
-(`update_accumulator_incremental_both`), and keep tiles in registers; scalar
-first, so every target gains. Measured with M1a against the port of master.
+Test whether combining the two perspectives reduces the cost of updating
+the accumulator. Check for register spills and compare against master.
+
+## M1c: NNUE propagation
+
+Measure whether skipping groups of zero inputs speeds up the first network
+layer. Keep the integer arithmetic exact and verify end-to-end search speed.
 
 ## M2: profiling, native builds, PGO
 
-- Profile `bench` on the target class (x86-64 without AVX2, an ARMv7 board):
-  the split between accumulator updates, network layers, move generation and
-  the move picker.
-- `target-cpu=native` and per-target builds, against the portable build.
+On the Pentium G3450, a GNU gprofng clock profile of portable release
+`bench` attributed 42% of exclusive samples to
+`NetworkArchitecture::propagate` and 29% to `apply_rows`. This is a
+single profile and includes inlined code.
+
+Three interleaved rounds of default `bench` on the same machine gave
+median nodes per process CPU second of 166,601 for portable Rust,
+176,647 for `RUSTFLAGS="-C target-cpu=native"` (+6%) and 359,988 for
+the shared optimized C++ oracle. All nine runs searched 3,464,885 nodes.
+These exploratory runs used the engine sources of fork master `5cd6f72f`,
+rustc 1.85.1, no warm-up and included startup. Other builds were active,
+so repeat on an idle machine before drawing conclusions about small gains.
+
+Remaining work
+
+- Profile on an ARMv7 board and compare per-target builds.
 - Profile-guided optimisation of the release build.
 - Bounds checks on history and table indices in the hot paths.
 
