@@ -161,8 +161,9 @@ on the machine that runs the binary.
 Two exploratory rounds of `bench_compare.py` on the Pentium G3450 at
 `a14129c1` gave median engine throughput of 204,877 nodes/s for portable
 Rust, 235,337 for the same source with these flags, and 370,997 for the
-C++ oracle. These runs used CPU 0 without warm-ups. The 14.9% gain over
-portable Rust is from compiler flags alone.
+C++ oracle. These runs used CPU 0 without warm-ups. The SSE build was 14.9%
+faster in this short comparison. Repeat with warm-ups and more rounds
+before estimating the benefit on another machine.
 
 Compare changes to accumulator updates and sparse propagation against
 the same Rust build with identical CPU flags. Check their answers against

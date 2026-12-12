@@ -387,7 +387,12 @@ jobs:
       - name: Differential sample (nnue and eval among the members)
         run: |
           . ./differential.env
-          test -n "$DUMP_FIELDS"
+          for field in nnue eval; do
+            case ",$DUMP_FIELDS," in
+              *",$field,"*) ;;
+              *) echo "::error::DUMP_FIELDS is missing $field"; exit 1 ;;
+            esac
+          done
           EXE=$PWD/$SSE_TARGET_DIR/release/stockfish ../.github/ci/verify-sample.sh sample --fields "$DUMP_FIELDS"
       - name: Bench signature
         run: ./search_check.sh bench $SSE_TARGET_DIR/release/stockfish
