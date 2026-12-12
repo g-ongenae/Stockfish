@@ -98,10 +98,9 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransformSpar
         write_i8s(stream, &dense)
     }
 
-    /// Skips the zero inputs, as `affine_transform_non_ssse3` does, but
-    /// lists the indices of the others first without branching, as
-    /// `find_nnz` of the SSSE3 path does: about 70% of the inputs are zeros,
-    /// in no predictable order. The sums are exact, so the values are the same.
+    /// Collect nonzero indices without branching on each input value.
+    /// Before each write, count <= i. Zero inputs leave count unchanged,
+    /// so the next index overwrites the unused entry.
     #[inline]
     pub fn propagate(&self, input: &[u8], output: &mut [i32; OUT]) {
         const { assert!(IN <= u16::MAX as usize + 1) };
@@ -163,6 +162,21 @@ pub fn write_i32s<W: std::io::Write>(stream: &mut W, values: &[i32]) -> std::io:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_input_empty_and_full_at_network_width() {
+        use crate::nnue::{L1, L2};
+
+        let mut weights = vec![1i8; L1 * L2].into_boxed_slice();
+        // Distinguish the final column from any truncated index.
+        weights[(L1 - 1) * L2..].fill(-2);
+        let layer = AffineTransformSparseInput::<L1, L1, L2> { biases: [7; L2], weights };
+        let mut output = [0; L2];
+        layer.propagate(&[0; L1], &mut output);
+        assert_eq!(output, layer.biases);
+        layer.propagate(&[1; L1], &mut output);
+        assert_eq!(output, [7 + (L1 as i32 - 1) - 2; L2]);
+    }
 
     /// The sparse layer gives the dot products of the dense definition, for
     /// inputs with zeros in runs and alone, at the ends included.
