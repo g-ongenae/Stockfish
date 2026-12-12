@@ -1566,6 +1566,37 @@ and report, `bench`'s `ucinewgame`, perft's verification, the `Threads`
 maximum on Linux, the skill formulas and their call sites, and found no
 output that bypasses `io.rs`.
 
+## Head-to-head match
+
+From `rust/`, after the release build and the network link above:
+
+```sh
+S=${STOCKFISH_SHARED:-$HOME/.local/share/stockfish-fork}
+EXE=$PWD/target/release/stockfish nice -n 10 "$S/venv/bin/python" \
+    bench/match_engines.py --output "$HOME/stockfish-match"
+```
+
+By default the port plays the shared C++ reference in 200 games, one at a
+time, with one search thread per engine, 16 MiB hash per player, and pondering
+disabled. The engines swap colors for each pair. Half the pairs start from the
+standard position, and half use 50 distinct positions after eight opening
+plies from the checked-in sample. Set `REF` to use another C++ build.
+
+Each playing search gets 25 ms. The harness waits 25 ms between turns and
+500 ms between games. Use `--move-ms`, `--move-delay` and `--game-delay` to
+adjust these settings. A separate C++ instance grades each move at 3,000 nodes
+per search. It compares its preferred move with the played move from the same
+position, with a fresh search state each time. Centipawn loss is an estimate
+at that budget. Mate scores appear in the CSV and are excluded from the
+centipawn average.
+
+`games.pgn` and `moves.csv` are updated after each game. The move log includes
+nodes, depth, engine-reported time and NPS, elapsed UCI response time, and
+the judge's scores. `summary.json` reports results by color and starting
+position, and summarizes search speed and move quality. Games that reach
+400 searched plies have an unfinished result (`*`). For a short trial, pass
+`--games 4` and choose a new output directory.
+
 ## Speed and memory
 
 Measured on a Pentium G3450 (2 cores, SSE4.1, no AVX2) shared with other
