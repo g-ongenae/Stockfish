@@ -125,16 +125,33 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransformSpar
             count += (x != 0) as usize;
         }
         *output = self.biases;
-        for &i in &nnz[..count] {
-            let i = i as usize;
-            let x = input[i] as i32;
-            let column: &[i8; OUT] = self.weights[i * OUT..(i + 1) * OUT].try_into().unwrap();
-            for (out, &w) in output.iter_mut().zip(column) {
-                *out += w as i32 * x;
-            }
+        let weights = &self.weights;
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse4.1"))]
+        if OUT == sse41::OUT {
+            let output: &mut [i32; sse41::OUT] = output.as_mut_slice().try_into().unwrap();
+            return sse41::add_columns(weights, input, &nnz[..count], output);
+        }
+        add_columns(weights, input, &nnz[..count], output);
+    }
+}
+
+/// Adds `input[i]` times column `i` of `weights` (input-major, `OUT` weights
+/// per column) to `output`, for each index `i` of `nnz`: the portable kernel
+/// of the sparse layer, and the reference of the SIMD ones.
+#[inline]
+fn add_columns<const OUT: usize>(weights: &[i8], input: &[u8], nnz: &[u16], output: &mut [i32; OUT]) {
+    for &i in nnz {
+        let i = i as usize;
+        let x = input[i] as i32;
+        let column: &[i8; OUT] = weights[i * OUT..(i + 1) * OUT].try_into().unwrap();
+        for (out, &w) in output.iter_mut().zip(column) {
+            *out += w as i32 * x;
         }
     }
 }
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse4.1"))]
+mod sse41;
 
 /// The positions of the set bits of each 8-bit mask, lowest first.
 static NNZ_OFFSETS: [[u8; 8]; 256] = {
@@ -241,12 +258,14 @@ mod tests {
     /// without a tail shorter than a word.
     #[test]
     fn sparse_input_matches_the_dense_sums() {
-        sparse_input_matches_the_dense_sums_at::<64>();
-        sparse_input_matches_the_dense_sums_at::<67>();
+        sparse_input_matches_the_dense_sums_at::<64, 8>();
+        sparse_input_matches_the_dense_sums_at::<67, 8>();
+        // The width of the network, that of the SIMD kernels.
+        sparse_input_matches_the_dense_sums_at::<64, 32>();
+        sparse_input_matches_the_dense_sums_at::<67, 32>();
     }
 
-    fn sparse_input_matches_the_dense_sums_at<const IN: usize>() {
-        const OUT: usize = 8;
+    fn sparse_input_matches_the_dense_sums_at<const IN: usize, const OUT: usize>() {
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         let mut next = move || {
             seed ^= seed << 13;
