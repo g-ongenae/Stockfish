@@ -57,7 +57,7 @@ The gates named here, besides those of the earlier layers (README.md):
 | `movegen.{h,cpp}` | `movegen.rs` | gated: `dump` `moves`, perft | |
 | `movepick.{h,cpp}` | `movepick.rs` | gated: `dump` orderings, movepick_check, the trace | |
 | `nnue/features/*` | `nnue/features/*` | gated: `dump` `nnue`, `dumpline` | |
-| `nnue/layers/*` | `nnue/layers.rs` | gated (the scalar path; the SIMD paths of C++ give the same values) | |
+| `nnue/layers/*` | `nnue/layers.rs`, `nnue/layers/sse41.rs` | gated portable layers and x86-64 SSE4.1 sparse kernel | |
 | `nnue/network.{h,cpp}` | `nnue/network.rs` | `load()`, `evaluate()`, `verify()`: gated, but `verify()` differs (section 4); `save()` (`export_net`), `trace_evaluate()` (`eval`): not ported; `get_content_hash()`: shared memory only | `save()`: gated (commands, `export-*`, the bytes of the files); `trace_evaluate()`: gated (commands, `eval-*`); `verify()`: as C++, gated (commands) |
 | `nnue/nnue_accumulator.{h,cpp}` | `nnue/accumulator.rs` | gated | |
 | `nnue/nnue_architecture.h` | `nnue/architecture.rs` | gated | |
