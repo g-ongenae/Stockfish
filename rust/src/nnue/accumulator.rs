@@ -582,17 +582,17 @@ mod tests {
         ft
     }
 
-    /// The short lists at their limit and one row beyond it, on either side,
-    /// give the same accumulator as rows applied one by one.
+    /// Compare with applying rows one by one at the short-list boundary
+    /// and with all 256 threats plus two piece-square rows on either side.
     #[test]
     fn apply_combined_short_and_full_lists() {
-        let threat_ids: Vec<u16> = (0..2 * SMALL_ROWS as u16).map(|i| i * 97 + 5).collect();
+        let threat_ids: Vec<u16> = (0..256).map(|i| i * 97 + 5).collect();
         let ft = transformer(&[3, 40, 77, 101], &threat_ids);
         let mut from = Accumulator { accumulation: [[0; L1]; COLOR_NB], computed: [true; COLOR_NB] };
         for (i, a) in from.accumulation[1].iter_mut().enumerate() {
             *a = (i as i16).wrapping_mul(311);
         }
-        for (n_sub, n_add) in [(32, 32), (33, 32), (32, 33), (33, 33), (3, 2), (2, 34)] {
+        for (n_sub, n_add) in [(32, 32), (33, 32), (32, 33), (33, 33), (3, 2), (2, 34), (258, 2), (2, 258)] {
             let mut psq_removed = k32h3::IndexList::new(0);
             let mut psq_added = k32h3::IndexList::new(0);
             let mut thr_removed = ThreatIndexList::new(0);
@@ -600,7 +600,7 @@ mod tests {
             [3, 40].iter().for_each(|&i| psq_removed.push(i));
             [77, 101].iter().for_each(|&i| psq_added.push(i));
             threat_ids[..n_sub - 2].iter().for_each(|&i| thr_removed.push(i));
-            threat_ids[SMALL_ROWS..SMALL_ROWS + n_add - 2].iter().for_each(|&i| thr_added.push(i));
+            threat_ids[threat_ids.len() - (n_add - 2)..].iter().for_each(|&i| thr_added.push(i));
 
             let mut expected = from.accumulation[1];
             psq_removed.as_slice().iter().for_each(|&i| sub_row(&mut expected, ft.psq_row(0, i)));
