@@ -14,8 +14,8 @@ nodes/s in the M2a comparison).
 | M2 | Profiling, native builds, PGO | x86-64 baseline measured |
 | M2a | PGO of the release build | measured, regression rejected |
 | M2b | Move scoring and history | no clear gain |
-| M3a | Word-level NNUE input detection | proposed in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
-| M3 | Target-specific SIMD | not started |
+| M3a | Word-level NNUE input detection | merged in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
+| M3 | Target-specific SIMD | [SSE CI in #27](https://github.com/g-ongenae/Stockfish/pull/27), kernel experiments in progress |
 | M4 | Search work | not started |
 | Gates | Bit parity on every change | standing rule |
 | Stretch | 2x the optimized C++ | not started |
@@ -142,6 +142,32 @@ on CPU 1. Measure on 32-bit hardware before assuming the same benefit there.
 
 SSE2/SSSE3/SSE4.1 and NEON paths for the accumulator and the network layers,
 with the scalar path kept and checked as the reference.
+
+The `sse41` job in [#27](https://github.com/g-ongenae/Stockfish/pull/27)
+checks the compiler features, release tests, differential sample and
+bench signature. The lint job also checks this configuration with Clippy.
+Portable builds keep their original settings.
+
+On an x86-64 CPU with SSSE3, SSE4.1 and POPCNT, reproduce this build
+from `rust/` using the shared network. The flags require these features
+on the machine that runs the binary.
+
+    S=${STOCKFISH_SHARED:-$HOME/.local/share/stockfish-fork}
+    RUSTFLAGS='-C target-feature=+ssse3,+sse4.1,+popcnt' \
+        cargo build --release --locked --target-dir target/sse41
+    ln -s "$S/oracle/nn-18cd32e11a9c.nnue" target/sse41/release/
+    ./search_check.sh bench target/sse41/release/stockfish
+
+Two exploratory rounds of `bench_compare.py` on the Pentium G3450 at
+`a14129c1` gave median engine throughput of 204,877 nodes/s for portable
+Rust, 235,337 for the same source with these flags, and 370,997 for the
+C++ oracle. These runs used CPU 0 without warm-ups. The SSE build was 14.9%
+faster in this short comparison. Repeat with warm-ups and more rounds
+before estimating the benefit on another machine.
+
+Compare changes to accumulator updates and sparse propagation against
+the same Rust build with identical CPU flags. Check their answers against
+the portable path and the shared golden files.
 
 ## M4: search work
 
