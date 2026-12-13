@@ -84,6 +84,47 @@ impl MoveList {
     }
 }
 
+/// Where the generators put the moves: a `MoveList`, or the move list of a
+/// move picker, which scores them in place.
+pub(crate) trait MoveSink {
+    fn push(&mut self, m: Move);
+}
+
+impl MoveSink for MoveList {
+    #[inline(always)]
+    fn push(&mut self, m: Move) {
+        MoveList::push(self, m);
+    }
+}
+
+/// The moves generated into a move picker's list from its start, without
+/// the temporary `MoveList` (cleared, returned and copied) of C++. Only the
+/// moves are written: the picker scores them in place.
+pub(crate) struct ExtMoveSink<'a> {
+    moves: &'a mut [ExtMove],
+    len: usize,
+}
+
+impl<'a> ExtMoveSink<'a> {
+    #[inline(always)]
+    pub(crate) fn new(moves: &'a mut [ExtMove]) -> ExtMoveSink<'a> {
+        ExtMoveSink { moves, len: 0 }
+    }
+
+    #[inline(always)]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl MoveSink for ExtMoveSink<'_> {
+    #[inline(always)]
+    fn push(&mut self, m: Move) {
+        self.moves[self.len].mv = m;
+        self.len += 1;
+    }
+}
+
 impl<'a> IntoIterator for &'a MoveList {
     type Item = &'a Move;
     type IntoIter = std::slice::Iter<'a, Move>;
@@ -94,7 +135,7 @@ impl<'a> IntoIterator for &'a MoveList {
 }
 
 #[inline(always)]
-fn splat_pawn_moves(list: &mut MoveList, offset: Direction, mut to_bb: Bitboard) {
+fn splat_pawn_moves(list: &mut impl MoveSink, offset: Direction, mut to_bb: Bitboard) {
     while to_bb != 0 {
         let to = pop_lsb(&mut to_bb);
         list.push(Move::new(sq_add(to, -offset), to));
@@ -102,14 +143,14 @@ fn splat_pawn_moves(list: &mut MoveList, offset: Direction, mut to_bb: Bitboard)
 }
 
 #[inline(always)]
-fn splat_moves(list: &mut MoveList, from: Square, mut to_bb: Bitboard) {
+fn splat_moves(list: &mut impl MoveSink, from: Square, mut to_bb: Bitboard) {
     while to_bb != 0 {
         list.push(Move::new(from, pop_lsb(&mut to_bb)));
     }
 }
 
 #[inline(always)]
-fn make_promotions<const TYPE: GenType, const ENEMY: bool>(list: &mut MoveList, d: Direction, to: Square) {
+fn make_promotions<const TYPE: GenType, const ENEMY: bool>(list: &mut impl MoveSink, d: Direction, to: Square) {
     let all = TYPE == EVASIONS || TYPE == ALL;
     let from = sq_add(to, -d);
 
@@ -124,7 +165,11 @@ fn make_promotions<const TYPE: GenType, const ENEMY: bool>(list: &mut MoveList, 
     }
 }
 
-fn generate_pawn_moves<const US: Color, const TYPE: GenType>(pos: &Position, list: &mut MoveList, target: Bitboard) {
+fn generate_pawn_moves<const US: Color, const TYPE: GenType>(
+    pos: &Position,
+    list: &mut impl MoveSink,
+    target: Bitboard,
+) {
     debug_assert!(TYPE != ALL);
 
     let them = not_color(US);
@@ -207,7 +252,7 @@ fn generate_pawn_moves<const US: Color, const TYPE: GenType>(pos: &Position, lis
     }
 }
 
-fn generate_moves<const PT: PieceType>(pos: &Position, list: &mut MoveList, target: Bitboard, us: Color) {
+fn generate_moves<const PT: PieceType>(pos: &Position, list: &mut impl MoveSink, target: Bitboard, us: Color) {
     debug_assert!(PT != KING && PT != PAWN);
 
     let ksq = pos.king_square(us);
@@ -231,13 +276,22 @@ fn generate_moves<const PT: PieceType>(pos: &Position, list: &mut MoveList, targ
 /// QUIETS: all legal non-captures and underpromotions.
 /// EVASIONS: all legal check evasions.
 /// ALL: all legal moves (evasions in check, else captures then quiets).
+#[inline]
 pub fn generate<const TYPE: GenType>(pos: &Position, list: &mut MoveList) {
+    generate_into::<TYPE>(pos, list);
+}
+
+/// `generate()` into any sink. Not inlined: the move picker is the only caller
+/// of each of its `ExtMoveSink` versions, and inlining them there slows the
+/// search.
+#[inline(never)]
+pub(crate) fn generate_into<const TYPE: GenType>(pos: &Position, list: &mut impl MoveSink) {
     if TYPE == ALL {
         if pos.checkers() != 0 {
-            generate::<EVASIONS>(pos, list);
+            generate_into::<EVASIONS>(pos, list);
         } else {
-            generate::<CAPTURES>(pos, list);
-            generate::<QUIETS>(pos, list);
+            generate_into::<CAPTURES>(pos, list);
+            generate_into::<QUIETS>(pos, list);
         }
         return;
     }
