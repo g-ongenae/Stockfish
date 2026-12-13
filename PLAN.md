@@ -1,10 +1,11 @@
 # Plan: speed of the Rust port
 
 The Rust port targets low-capability devices and must stay bit-identical
-to the C++ engine at `43e01e07` (bench 3464885). At `c5491364`, portable
-Rust reached about 52% of the optimized
-C++ oracle's throughput on the Pentium G3450 (194,526 versus 376,864
-nodes/s in the M2a comparison).
+to the C++ engine at `43e01e07` (bench 3464885).
+On the Pentium G3450 the SSE4.1 build in M3c reached 67.4% of the
+optimized C++ oracle's throughput (253,532 versus 376,288 nodes/s).
+Reaching twice that C++ result would require 752,576 nodes/s, about
+2.97 times the measured Rust throughput.
 
 | Milestone | What | Status |
 | --- | --- | --- |
@@ -15,10 +16,10 @@ nodes/s in the M2a comparison).
 | M2a | PGO of the release build | measured, regression rejected |
 | M2b | Move scoring and history | no clear gain |
 | M3a | Word-level NNUE input detection | merged in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
-| M3 | Target-specific SIMD | [SSE CI in #27](https://github.com/g-ongenae/Stockfish/pull/27), kernel experiments in progress |
-| M4 | Search work | not started |
+| M3 | Target-specific SIMD | SSE CI [#27](https://github.com/g-ongenae/Stockfish/pull/27) and sparse layer [#28](https://github.com/g-ongenae/Stockfish/pull/28) merged |
+| M4 | Search work | move scoring measured, prefetch experiments complete |
 | Gates | Bit parity on every change | standing rule |
-| Stretch | 2x the optimized C++ | not started |
+| Stretch | 2x the optimized C++ | open |
 
 ## M1a: benchmark runner
 
@@ -190,8 +191,46 @@ the portable path and the shared golden files.
 
 ## M4: search work
 
-Only what changes no output: allocation, copies, layout and inlining in the
-search, the move picker and move generation.
+At `0a55bfdb`, GNU gprofng clock sampling of the SSE4.1 Rust build on
+the Pentium G3450 attributed 33.5% of exclusive samples to `apply_rows`,
+25.2% to network propagation and 3.2% to `MovePicker::next_move`.
+For comparison, propagation accounted for 22.6% of exclusive samples
+in the C++ oracle. These are shares of separate profiles. Inlining and
+the division of work between functions differ between builds. Both
+profiles used the default `bench` and searched 3,464,885 nodes.
+
+### M4a and M4b: prefetch experiments
+
+Keep the existing code. Prefetching the transposition table cluster
+before a move gave inconsistent results over seven SSE4.1 pairs. Three
+pairs had substantial interference. In the other four, the change in
+nodes per CPU second ranged from about -0.1% to +1.1%. Prefetching NNUE
+weight rows while generating feature indices also showed no clear gain.
+Repeat on a quieter machine before revisiting either change.
+
+### M4c: score generated moves in place
+
+[PR #29](https://github.com/g-ongenae/Stockfish/pull/29) generates moves
+directly into the move picker's list and scores them
+there. This avoids clearing and copying a temporary list. The public
+move generator still accepts the original list type. Specializing the
+generator for both lists grew the portable binary by 12,800 bytes.
+
+On the Pentium G3450 with rustc 1.85.1, three interleaved pairs of
+default `bench` runs per build against `0a55bfdb` gave these medians.
+
+| Build | Engine nodes/s before | After | Nodes per CPU second before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Portable | 182,564 | 185,139 | 191,346 | 192,879 |
+| SSE4.1 (M3 flags) | 224,817 | 227,459 | 234,389 | 236,203 |
+
+All twelve runs searched 3,464,885 nodes on CPU 0. A full search trace
+comparison ran on CPU 1. CPU throughput rose about 0.8% in each build.
+The effect is small and wall times varied. Repeat on other targets.
+
+Next, measure the cost of initializing the two 288-entry row lists
+in `apply_combined`. Test smaller lists for common updates and keep
+full capacity for larger updates.
 
 ## Bit parity gates
 

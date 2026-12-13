@@ -24,7 +24,7 @@
 
 use crate::bitboard::*;
 use crate::history::*;
-use crate::movegen::{ExtMove, GenType, MoveList, CAPTURES, EVASIONS, QUIETS};
+use crate::movegen::{generate_into, ExtMove, ExtMoveSink, GenType, CAPTURES, EVASIONS, QUIETS};
 use crate::position::Position;
 use crate::types::*;
 
@@ -218,10 +218,15 @@ impl MovePicker {
             threat_by_lesser[KING as usize] = 0;
         }
 
-        let ml = MoveList::new::<TYPE>(pos); // move generation
+        // move generation, into the list from `cur` (C++ generates into a
+        // temporary list and copies the moves)
+        let mut sink = ExtMoveSink::new(&mut self.moves[self.cur..]);
+        generate_into::<TYPE>(pos, &mut sink);
+        let end = self.cur + sink.len();
 
-        let mut it = self.cur;
-        for &m in ml.iter() {
+        let ply = self.ply;
+        for em in &mut self.moves[self.cur..end] {
+            let m = em.mv;
             let from = m.from_sq();
             let to = m.to_sq();
             let pc = pos.moved_piece(m);
@@ -253,8 +258,8 @@ impl MovePicker {
                 let v = 20 * ((threat & square_bb(from) != 0) as i32 - (threat & square_bb(to) != 0) as i32);
                 value += PIECE_VALUE[pt as usize] * v;
 
-                if self.ply < LOW_PLY_HISTORY_SIZE as i32 {
-                    value += 8 * h.low_ply_history[self.ply as usize][m.raw() as usize].get() as i32 / (1 + self.ply);
+                if ply < LOW_PLY_HISTORY_SIZE as i32 {
+                    value += 8 * h.low_ply_history[ply as usize][m.raw() as usize].get() as i32 / (1 + ply);
                 }
 
                 value
@@ -266,10 +271,9 @@ impl MovePicker {
                     + h.continuation_history[0][pc as usize][to as usize].get() as i32
             };
 
-            self.moves[it] = ExtMove { mv: m, value };
-            it += 1;
+            em.value = value;
         }
-        it
+        end
     }
 
     /// `select([]() { return true; })`: the next move of the list that is not
