@@ -139,7 +139,13 @@ fn sub_acc(acc: &mut Acc, other: &Acc) {
 
 /// A list of weight rows to apply, at most a full refresh: 32 piece-square
 /// rows plus 256 threat and pawn pair rows.
-type Rows<'w> = crate::misc::ValueList<&'w [i8; L1], 288>;
+type Rows<'w, const N: usize = FULL_ROWS> = crate::misc::ValueList<&'w [i8; L1], N>;
+const FULL_ROWS: usize = 288;
+
+/// Rows a side of an incremental update in its short lists, so that most
+/// updates do not initialize the unused slots of two full lists. An update
+/// with more rows on either side takes the full lists.
+const SMALL_ROWS: usize = 32;
 
 static ZERO_ROW: [i8; L1] = [0; L1];
 
@@ -187,14 +193,19 @@ fn apply_rows_in_place(acc: &mut Acc, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) {
 }
 
 #[inline]
-fn push_psq_rows<'w>(rows: &mut Rows<'w>, list: &k32h3::IndexList, ft: &'w FeatureTransformer, block: usize) {
+fn push_psq_rows<'w, const N: usize>(
+    rows: &mut Rows<'w, N>,
+    list: &k32h3::IndexList,
+    ft: &'w FeatureTransformer,
+    block: usize,
+) {
     for &i in list.as_slice() {
         rows.push(ft.psq_row(block, i));
     }
 }
 
 #[inline]
-fn push_threat_rows<'w>(rows: &mut Rows<'w>, list: &ThreatIndexList, ft: &'w FeatureTransformer) {
+fn push_threat_rows<'w, const N: usize>(rows: &mut Rows<'w, N>, list: &ThreatIndexList, ft: &'w FeatureTransformer) {
     for &i in list.as_slice() {
         rows.push(ft.threat_row(i));
     }
@@ -245,14 +256,33 @@ fn apply_combined(
     debug_assert!(psq_removed.len() == 1 || psq_removed.len() == 2);
     debug_assert!(psq_added.len() == 1 || psq_added.len() == 2);
 
-    let (mut subs, mut adds) = (rows(), rows());
+    let (src, dst) = (&from.accumulation[perspective as usize], &mut to.accumulation[perspective as usize]);
+    let (removed, added) = ((psq_removed, thr_removed), (psq_added, thr_added));
+    let n = (psq_removed.len() + thr_removed.len()).max(psq_added.len() + thr_added.len());
+    if n <= SMALL_ROWS {
+        apply_combined_rows::<SMALL_ROWS>(ft, src, dst, removed, added, psq_block);
+    } else {
+        apply_combined_rows::<FULL_ROWS>(ft, src, dst, removed, added, psq_block);
+    }
+}
+
+/// `apply_combined` with lists of at most N rows a side.
+#[inline(always)]
+fn apply_combined_rows<const N: usize>(
+    ft: &FeatureTransformer,
+    from: &Acc,
+    to: &mut Acc,
+    (psq_removed, thr_removed): (&k32h3::IndexList, &ThreatIndexList),
+    (psq_added, thr_added): (&k32h3::IndexList, &ThreatIndexList),
+    psq_block: usize,
+) {
+    let mut subs = Rows::<N>::new(&ZERO_ROW);
+    let mut adds = Rows::<N>::new(&ZERO_ROW);
     push_psq_rows(&mut subs, psq_removed, ft, psq_block);
     push_threat_rows(&mut subs, thr_removed, ft);
     push_psq_rows(&mut adds, psq_added, ft, psq_block);
     push_threat_rows(&mut adds, thr_added, ft);
-
-    let p = perspective as usize;
-    apply_rows(&mut to.accumulation[p], &from.accumulation[p], subs.as_slice(), adds.as_slice());
+    apply_rows(to, from, subs.as_slice(), adds.as_slice());
 }
 
 /// Computes the accumulator of `target` from the computed one of the state
@@ -518,5 +548,71 @@ impl AccumulatorStack {
         }
 
         debug_assert!(self.latest().computed[WHITE as usize] && self.latest().computed[BLACK as usize]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nnue::feature_transformer::{PSQ_DIMENSIONS, THREAT_AND_PP_DIMENSIONS};
+
+    /// A feature transformer whose rows hold pseudo-random weights; only the
+    /// pages of the rows written are touched.
+    fn transformer(psq: &[u16], threats: &[u16]) -> FeatureTransformer {
+        let mut ft = FeatureTransformer {
+            biases: [0; L1],
+            weights: vec![0i8; PSQ_DIMENSIONS as usize * L1].into_boxed_slice(),
+            threat_and_pp_weights: vec![0i8; THREAT_AND_PP_DIMENSIONS as usize * L1].into_boxed_slice(),
+        };
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as i8
+        };
+        for &i in psq {
+            let start = (k32h3::block_offset(0) as usize + i as usize) * L1;
+            ft.weights[start..start + L1].iter_mut().for_each(|w| *w = next());
+        }
+        for &i in threats {
+            let start = i as usize * L1;
+            ft.threat_and_pp_weights[start..start + L1].iter_mut().for_each(|w| *w = next());
+        }
+        ft
+    }
+
+    /// The short lists at their limit and one row beyond it, on either side,
+    /// give the same accumulator as rows applied one by one.
+    #[test]
+    fn apply_combined_short_and_full_lists() {
+        let threat_ids: Vec<u16> = (0..2 * SMALL_ROWS as u16).map(|i| i * 97 + 5).collect();
+        let ft = transformer(&[3, 40, 77, 101], &threat_ids);
+        let mut from = Accumulator { accumulation: [[0; L1]; COLOR_NB], computed: [true; COLOR_NB] };
+        for (i, a) in from.accumulation[1].iter_mut().enumerate() {
+            *a = (i as i16).wrapping_mul(311);
+        }
+        for (n_sub, n_add) in [(32, 32), (33, 32), (32, 33), (33, 33), (3, 2), (2, 34)] {
+            let mut psq_removed = k32h3::IndexList::new(0);
+            let mut psq_added = k32h3::IndexList::new(0);
+            let mut thr_removed = ThreatIndexList::new(0);
+            let mut thr_added = ThreatIndexList::new(0);
+            [3, 40].iter().for_each(|&i| psq_removed.push(i));
+            [77, 101].iter().for_each(|&i| psq_added.push(i));
+            threat_ids[..n_sub - 2].iter().for_each(|&i| thr_removed.push(i));
+            threat_ids[SMALL_ROWS..SMALL_ROWS + n_add - 2].iter().for_each(|&i| thr_added.push(i));
+
+            let mut expected = from.accumulation[1];
+            psq_removed.as_slice().iter().for_each(|&i| sub_row(&mut expected, ft.psq_row(0, i)));
+            thr_removed.as_slice().iter().for_each(|&i| sub_row(&mut expected, ft.threat_row(i)));
+            psq_added.as_slice().iter().for_each(|&i| add_row(&mut expected, ft.psq_row(0, i)));
+            thr_added.as_slice().iter().for_each(|&i| add_row(&mut expected, ft.threat_row(i)));
+
+            let mut to = Accumulator { accumulation: [[7; L1]; COLOR_NB], computed: [false; COLOR_NB] };
+            let (pa, pr, ta, tr) = (&psq_added, &psq_removed, &thr_added, &thr_removed);
+            apply_combined(BLACK, &ft, &from, &mut to, pa, pr, ta, tr, 0);
+            assert!(to.accumulation[1] == expected, "{n_sub} rows removed, {n_add} added");
+            assert!(to.accumulation[0] == [7; L1], "the other perspective is left alone");
+        }
     }
 }
