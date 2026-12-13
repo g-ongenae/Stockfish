@@ -20,7 +20,7 @@ pub const OUT: usize = 32;
 #[inline]
 pub fn add_columns(weights: &[i8], input: &[u8], nnz: &[u16], output: &mut [i32; OUT]) {
     let column = |i: u16| -> &[i8; OUT] { weights[i as usize * OUT..][..OUT].try_into().unwrap() };
-    let pair = |x: u8, y: u8| x as i32 | (y as i32) << 16;
+    let pair = |x: u8, y: u8| x as i32 | ((y as i32) << 16);
     // SAFETY: SSE4.1 (with SSE2 and SSSE3) is enabled at compile time, the
     // condition of this module, so the build targets CPUs that have it. The
     // loads and stores are unaligned ones, each within an array of the size
