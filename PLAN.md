@@ -189,6 +189,41 @@ Compare changes to accumulator updates and sparse propagation against
 the same Rust build with identical CPU flags. Check their answers against
 the portable path and the shared golden files.
 
+## NNUE row buffers for incremental updates
+
+[PR #30](https://github.com/g-ongenae/Stockfish/pull/30) limits each
+row list in `apply_combined` to 32 entries when both lists fit. If
+either side needs more, both lists retain their full 288 entries.
+The boundary test compares the result with applying rows one at a time,
+including 256 threats and two piece-square rows on either side.
+
+On the Pentium G3450, four alternating pairs of default `bench` runs
+on CPU 0 gave median engine throughput of 227,698 nodes/s on `0a55bfdb`
+and 236,806 with the smaller buffers (+4.0%). Median process CPU time
+fell from 14.37 to 13.62 seconds. Both builds used rustc 1.85.1 and the
+M3 SSE4.1 flags. All eight runs searched 3,464,885 nodes. A trace check
+ran on CPU 1. Repeat on portable builds before generalizing the result.
+
+Run each binary from its release directory with the shared network
+linked beside it. Alternate the order of the two binaries each pair,
+starting with the control. The timing harness read the engine's NPS
+and measured user plus system CPU time via Python's
+`resource.getrusage(resource.RUSAGE_CHILDREN)` around each invocation.
+
+    taskset -c 0 ./stockfish bench
+
+SHA-256 of the measured SSE4.1 binaries, recorded before the test
+extension. The candidate was built before the Clippy parentheses fix.
+
+    a0ff7f00362251c95da3677684b4f88dc055668e45f34f878a57344337260c6e  control
+    d022d91ce3ae804406b21e8a9f22a16bfed25391b8167f84aee9ef3ce552ec58  candidate
+
+A separate run of `bench_compare.py` combined #29 at `13d3a026` with
+#30 at `2b6627c7` on CPU 0. With one warm-up and four interleaved rounds,
+median engine throughput rose from 249,983 nodes/s on `0a55bfdb` to
+271,194 (+8.5%). The optimized C++ oracle reached 375,354 nodes/s.
+This comparison measures both changes together.
+
 ## M4: search work
 
 At `0a55bfdb`, GNU gprofng clock sampling of the SSE4.1 Rust build on
