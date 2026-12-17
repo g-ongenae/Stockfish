@@ -136,6 +136,7 @@ impl Position {
 
     /// Computes the blockers for the king of color c and the pinners of ~c:
     /// the pieces of either color alone between the king and an enemy slider.
+    #[inline(always)]
     fn update_slider_blockers(&mut self, c: Color) {
         let ksq = self.king_square(c);
         let them = not_color(c);

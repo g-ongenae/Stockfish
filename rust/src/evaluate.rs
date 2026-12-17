@@ -27,6 +27,7 @@ pub fn evaluate(
 
 /// Applies the scaling by optimism, material and rule50 to the output of the
 /// network. Integer divisions truncate toward zero, as in C++.
+#[inline(always)]
 pub fn scale_evaluation(nnue: Value, optimism: i32, pos: &Position) -> Value {
     let se = simple_eval(pos);
 
