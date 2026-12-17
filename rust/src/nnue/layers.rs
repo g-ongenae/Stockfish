@@ -52,6 +52,7 @@ impl<const IN: usize, const PADDED: usize, const OUT: usize> AffineTransform<IN,
     /// Whether the weights are in the chunked order of the SSSE3 kernel.
     const CHUNKED: bool = SSSE3 && OUT == SIMD_OUT && IN % 4 == 0;
     /// Whether the SSSE3 dot product applies, for one output.
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "ssse3"))]
     const DOT: bool = SSSE3 && OUT == 1 && IN % 16 == 0;
 
     #[inline(always)]
@@ -413,7 +414,8 @@ mod tests {
     /// The sum of the biases and the products, modulo 2^32.
     fn reference<const OUT: usize>(biases: &[i32; OUT], rows: &[i8], input: &[u8], padded: usize) -> [i32; OUT] {
         std::array::from_fn(|o| {
-            input.iter().enumerate().fold(biases[o], |sum, (i, &x)| sum.wrapping_add(rows[o * padded + i] as i32 * x as i32))
+            let products = input.iter().enumerate().map(|(i, &x)| rows[o * padded + i] as i32 * x as i32);
+            products.fold(biases[o], i32::wrapping_add)
         })
     }
 
@@ -458,25 +460,20 @@ mod tests {
     /// whatever order they keep them in.
     #[test]
     fn layers_write_the_rows_they_read() {
+        use super::super::LeReader;
+
         let mut next = generator(0x1234_5678_9ABC_DEF1);
-        let rows = random_layer_data(&mut next, 2, 32 * 1024);
-        let bytes = |biases: &[i32]| -> Vec<u8> {
-            let mut v: Vec<u8> = biases.iter().flat_map(|b| b.to_le_bytes()).collect();
-            v.extend(rows.iter().map(|&w| w as u8));
-            v
-        };
-        let biases: [i32; 32] = std::array::from_fn(|o| o as i32 * 1000 - 7);
-        let file = bytes(&biases);
-        let sparse = AffineTransformSparseInput::<1024, 1024, 32>::read_parameters(&mut super::super::LeReader::new(&file[..]));
+        let biases: Vec<u8> = (0..32).flat_map(|o: i32| (o * 1000 - 7).to_le_bytes()).collect();
+        let rows: Vec<u8> = random_layer_data(&mut next, 2, 32 * 1024).iter().map(|&w| w as u8).collect();
+
+        let file = [&biases[..], &rows[..]].concat();
+        let sparse = AffineTransformSparseInput::<1024, 1024, 32>::read_parameters(&mut LeReader::new(&file[..]));
         let mut out = Vec::new();
         sparse.write_parameters(&mut out).unwrap();
         assert!(out == file);
-        let file = {
-            let mut v: Vec<u8> = biases.iter().flat_map(|b| b.to_le_bytes()).collect();
-            v.extend(rows[..32 * 64].iter().map(|&w| w as u8));
-            v
-        };
-        let dense = AffineTransform::<64, 64, 32>::read_parameters(&mut super::super::LeReader::new(&file[..]));
+
+        let file = [&biases[..], &rows[..32 * 64]].concat();
+        let dense = AffineTransform::<64, 64, 32>::read_parameters(&mut LeReader::new(&file[..]));
         let mut out = Vec::new();
         dense.write_parameters(&mut out).unwrap();
         assert!(out == file);

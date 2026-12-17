@@ -121,10 +121,19 @@ impl FeatureTransformer {
 #[inline]
 fn transform_perspective(accumulation: &[i16; HALF_DIMENSIONS], output: &mut [u8; BUFFER_SIZE], perspective: usize) {
     let offset = (HALF_DIMENSIONS / 2) * perspective;
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "sse2"))]
+    return super::sse2::transform_half(accumulation, (&mut output[offset..offset + L1 / 2]).try_into().unwrap());
+    #[allow(unreachable_code)]
+    transform_half(accumulation, (&mut output[offset..offset + L1 / 2]).try_into().unwrap());
+}
+
+/// The portable conversion of one perspective.
+#[inline]
+pub(super) fn transform_half(accumulation: &[i16; HALF_DIMENSIONS], output: &mut [u8; HALF_DIMENSIONS / 2]) {
     let (first, second) = accumulation.split_at(HALF_DIMENSIONS / 2);
     for (j, (&a, &b)) in first.iter().zip(second).enumerate() {
         let sum0 = a.clamp(0, FT_MAX_VAL) as u32;
         let sum1 = b.clamp(0, FT_MAX_VAL) as u32;
-        output[offset + j] = ((sum0 * sum1) / 512) as u8;
+        output[j] = ((sum0 * sum1) / 512) as u8;
     }
 }
