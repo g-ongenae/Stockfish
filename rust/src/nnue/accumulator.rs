@@ -329,6 +329,7 @@ fn update_accumulator_incremental<const FORWARD: bool>(
             &dirties.dirty_threats,
             &mut thr_removed,
             &mut thr_added,
+            Some(&ft.threat_and_pp_weights),
         );
         pp_3wide::append_changed_indices(perspective, ksq, &dirties.dirty_pawn_pairs, &mut thr_removed, &mut thr_added);
         k32h3::append_changed_indices(perspective, ksq, &dirties.dirty_piece, &mut psq_removed, &mut psq_added);
@@ -339,6 +340,7 @@ fn update_accumulator_incremental<const FORWARD: bool>(
             &dirties.dirty_threats,
             &mut thr_added,
             &mut thr_removed,
+            Some(&ft.threat_and_pp_weights),
         );
         pp_3wide::append_changed_indices(perspective, ksq, &dirties.dirty_pawn_pairs, &mut thr_added, &mut thr_removed);
         k32h3::append_changed_indices(perspective, ksq, &dirties.dirty_piece, &mut psq_added, &mut psq_removed);

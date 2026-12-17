@@ -136,6 +136,7 @@ pub(super) fn update_accumulator_hybrid(
         &dirties.dirty_threats,
         &mut thr_removed,
         &mut thr_added,
+        None,
     );
     pp_3wide::append_changed_indices(perspective, new_ksq, &dirties.dirty_pawn_pairs, &mut thr_removed, &mut thr_added);
 

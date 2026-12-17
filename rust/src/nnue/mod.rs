@@ -42,6 +42,21 @@ pub const LAYER_STACKS: usize = RAW_LAYER_STACKS;
 
 pub type IndexType = u32;
 
+/// Asks for the first cache line of row `index` of a weight table of L1
+/// columns (to the outer cache levels, as C++ does while it lists the
+/// changed features). Changes no result.
+#[inline(always)]
+pub fn prefetch_row(weights: &[i8], index: usize) {
+    let line = weights.as_ptr().wrapping_add(index.wrapping_mul(L1));
+    // SAFETY: a prefetch does not access memory, so any address will do.
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T2 }>(line.cast())
+    };
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "sse")))]
+    let _ = line;
+}
+
 /// Orients a square according to perspective: kings on files a..d are
 /// mirrored so that they land on e..h.
 #[rustfmt::skip]

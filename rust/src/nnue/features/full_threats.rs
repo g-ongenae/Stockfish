@@ -189,6 +189,7 @@ pub fn append_changed_indices(
     diff: &DirtyThreats,
     removed: &mut ThreatIndexList,
     added: &mut ThreatIndexList,
+    prefetch: Option<&[i8]>,
 ) {
     let orient = (ORIENT_TBL[ksq as usize & 63] ^ (56 * perspective)) as u32;
     let pair_swap = 0x88 * perspective as u32;
@@ -202,6 +203,9 @@ pub fn append_changed_indices(
 
         let p = (pair ^ pair_swap) as usize;
         let index = THREAT_LUTS.lut1[p >> 4][p & 15][(from < to) as usize] + plut2[from][to] as IndexType;
+        if let Some(weights) = prefetch {
+            crate::nnue::prefetch_row(weights, index as usize);
+        }
 
         if raw >> 31 != 0 {
             push_if_lt(added, index);
