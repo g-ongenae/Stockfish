@@ -112,6 +112,28 @@ pub fn append_changed_indices(
     removed: &mut ThreatIndexList,
     added: &mut ThreatIndexList,
 ) {
+    append_changed_indices_impl::<1>(perspective, [ksq], diff, [removed], [added]);
+}
+
+/// The changed features of both perspectives in one pass (`[white, black]`).
+#[inline]
+pub fn append_changed_indices_both(
+    ksq: [Square; COLOR_NB],
+    diff: &DirtyPawnPairs,
+    removed: [&mut ThreatIndexList; COLOR_NB],
+    added: [&mut ThreatIndexList; COLOR_NB],
+) {
+    append_changed_indices_impl::<2>(WHITE, ksq, diff, removed, added);
+}
+
+#[inline(always)]
+fn append_changed_indices_impl<const N: usize>(
+    perspective: Color,
+    ksq: [Square; N],
+    diff: &DirtyPawnPairs,
+    removed: [&mut ThreatIndexList; N],
+    added: [&mut ThreatIndexList; N],
+) {
     let [white_before, black_before] = diff.before;
     let [white_after, black_after] = diff.after;
 
@@ -119,20 +141,20 @@ pub fn append_changed_indices(
         return;
     }
 
-    append_indices_impl::<1>(
+    append_indices_impl::<N>(
         perspective,
-        [ksq],
+        ksq,
         (white_after & !white_before) | (black_after & !black_before),
         white_after,
         black_after,
-        [added],
+        added,
     );
-    append_indices_impl::<1>(
+    append_indices_impl::<N>(
         perspective,
-        [ksq],
+        ksq,
         (white_before & !white_after) | (black_before & !black_after),
         white_before,
         black_before,
-        [removed],
+        removed,
     );
 }

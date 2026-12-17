@@ -164,6 +164,7 @@ impl Network {
 
     /// The layer stack used for a position: by the number of pieces, the
     /// queens, the layout of the pawns and the number of officers.
+    #[inline(always)]
     pub fn layer_stack(&self, pos: &Position) -> usize {
         let stm = pos.side_to_move();
         let band = (pos.count_both(ALL_PIECES) - 1) / 4;
@@ -189,6 +190,7 @@ impl Network {
     }
 
     /// The output of the network, from the point of view of the side to move.
+    #[inline(always)]
     pub fn evaluate(
         &self,
         pos: &Position,

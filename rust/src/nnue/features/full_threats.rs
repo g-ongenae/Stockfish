@@ -189,6 +189,7 @@ pub fn append_changed_indices(
     diff: &DirtyThreats,
     removed: &mut ThreatIndexList,
     added: &mut ThreatIndexList,
+    prefetch: Option<&[i8]>,
 ) {
     let orient = (ORIENT_TBL[ksq as usize & 63] ^ (56 * perspective)) as u32;
     let pair_swap = 0x88 * perspective as u32;
@@ -202,11 +203,51 @@ pub fn append_changed_indices(
 
         let p = (pair ^ pair_swap) as usize;
         let index = THREAT_LUTS.lut1[p >> 4][p & 15][(from < to) as usize] + plut2[from][to] as IndexType;
+        if let Some(weights) = prefetch {
+            crate::nnue::prefetch_row(weights, index as usize);
+        }
 
         if raw >> 31 != 0 {
             push_if_lt(added, index);
         } else {
             push_if_lt(removed, index);
+        }
+    }
+}
+
+/// The changed features of both perspectives in one pass over the dirty
+/// threats (`[white, black]`), as `append_changed_indices` gives them.
+#[inline]
+pub fn append_changed_indices_both(
+    ksq: [Square; COLOR_NB],
+    diff: &DirtyThreats,
+    removed: [&mut ThreatIndexList; COLOR_NB],
+    added: [&mut ThreatIndexList; COLOR_NB],
+    prefetch: &[i8],
+) {
+    let w_orient = ORIENT_TBL[ksq[WHITE as usize] as usize & 63] as u32;
+    let b_orient = (ORIENT_TBL[ksq[BLACK as usize] as usize & 63] ^ 56) as u32;
+    let [w_removed, b_removed] = removed;
+    let [w_added, b_added] = added;
+
+    for dirty in diff.list.as_slice() {
+        let raw = dirty.raw();
+        let (from, to, pair) = (raw & 0xFF, (raw >> 8) & 0xFF, (raw >> 16) & 0xFF);
+        let plut2 = &THREAT_LUTS.lut2[((pair >> 4) & 7) as usize];
+        let index = |orient: u32, p: u32| {
+            let (from, to) = ((from ^ orient) as usize & 63, (to ^ orient) as usize & 63);
+            THREAT_LUTS.lut1[(p >> 4) as usize][(p & 15) as usize][(from < to) as usize] + plut2[from][to] as IndexType
+        };
+        let (w_index, b_index) = (index(w_orient, pair), index(b_orient, pair ^ 0x88));
+        crate::nnue::prefetch_row(prefetch, w_index as usize);
+        crate::nnue::prefetch_row(prefetch, b_index as usize);
+
+        if raw >> 31 != 0 {
+            push_if_lt(w_added, w_index);
+            push_if_lt(b_added, b_index);
+        } else {
+            push_if_lt(w_removed, w_index);
+            push_if_lt(b_removed, b_index);
         }
     }
 }

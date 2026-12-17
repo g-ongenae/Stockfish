@@ -40,7 +40,10 @@
 //!   the quiescence search of razoring come before the node makes its first
 //!   picker).
 //! - **The position** is passed down as in C++; `StateInfo`s live in it.
-//! - **No prefetch**: the C++ prefetches change no result.
+//! - **Prefetches** as in C++ (`Worker::do_move`, `Position::do_move_history`):
+//!   the transposition table cluster and the history entries of the new
+//!   position are asked for in the cache before they are read. They change no
+//!   result.
 //! - **The search trace** (`TRACE(...)` in C++): the search functions take a
 //!   `const TRACE: bool`. The default search is the instance with `false`, in
 //!   which every hook is removed at compile time; `searchtrace` runs the one

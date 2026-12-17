@@ -279,10 +279,16 @@ impl Worker {
     /// the moves outside the tree).
     #[inline(always)]
     pub(super) fn do_move(&mut self, pos: &mut Position, m: Move, gives_check: bool, capture: bool, ss: usize) {
+        self.tt.prefetch(pos.prefetch_key(m));
+        let (pc, to) = (pos.moved_piece(m) as usize, m.to_sq() as usize);
+        for i in [1, 3, 5] {
+            let cch = self.continuation_correction_history.at(self.stack[ss - i].continuation_correction_history);
+            crate::misc::prefetch(&cch[pc][to]);
+        }
         self.counters.nodes.increment();
 
         let dirties = self.accumulator_stack.push(pos);
-        pos.do_move_dirties(m, gives_check, dirties);
+        pos.do_move_history(m, gives_check, dirties, &self.shared_history);
 
         let pc = self.accumulator_stack.latest().dirties.dirty_piece.pc;
         let in_check = self.stack[ss].in_check;

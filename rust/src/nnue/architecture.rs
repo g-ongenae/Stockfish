@@ -56,12 +56,12 @@ impl NetworkArchitecture {
         let mut fc_2_out = [0i32; 1];
 
         self.fc_0.propagate(transformed_features, &mut fc_0_out);
-        sqr_clipped_relu::<{ WEIGHT_SCALE_BITS + 1 }>(&fc_0_out, &mut concat[..FC_0_OUTPUTS]);
-        clipped_relu::<{ WEIGHT_SCALE_BITS + 1 }>(&fc_0_out, &mut concat[FC_0_OUTPUTS..FC_1_INPUTS]);
+        let (sqr, clipped) = concat[..FC_1_INPUTS].split_at_mut(FC_0_OUTPUTS);
+        activate::<{ WEIGHT_SCALE_BITS + 1 }>(&fc_0_out, sqr, clipped);
 
         self.fc_1.propagate(&concat, &mut fc_1_out);
-        sqr_clipped_relu::<WEIGHT_SCALE_BITS>(&fc_1_out, &mut concat[FC_1_INPUTS..FC_1_INPUTS + FC_1_OUTPUTS]);
-        clipped_relu::<WEIGHT_SCALE_BITS>(&fc_1_out, &mut concat[FC_1_INPUTS + FC_1_OUTPUTS..FC_2_INPUTS]);
+        let (sqr, clipped) = concat[FC_1_INPUTS..FC_2_INPUTS].split_at_mut(FC_1_OUTPUTS);
+        activate::<WEIGHT_SCALE_BITS>(&fc_1_out, sqr, clipped);
 
         self.fc_2.propagate(&concat, &mut fc_2_out);
 
@@ -74,4 +74,15 @@ impl NetworkArchitecture {
         const DENOMINATOR: i64 = HIDDEN_ONE_VAL as i64 * (1i64 << WEIGHT_SCALE_BITS) * 2;
         ((fwd_out as i64 * MULTIPLIER) / DENOMINATOR) as i32
     }
+}
+
+/// `SqrClippedReLU` then `ClippedReLU` of the same sums with the same shift.
+#[inline(always)]
+fn activate<const SHIFT: u32>(input: &[i32], sqr: &mut [u8], clipped: &mut [u8]) {
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "sse2"))]
+    if let Ok(input) = <&[i32; 32]>::try_from(input) {
+        return super::sse2::sqr_and_clipped_relu::<SHIFT>(input, sqr, clipped);
+    }
+    sqr_clipped_relu::<SHIFT>(input, sqr);
+    clipped_relu::<SHIFT>(input, clipped);
 }

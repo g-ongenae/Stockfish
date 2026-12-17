@@ -244,6 +244,7 @@ impl Position {
 
     /// Tests whether the position has a move which draws by repetition. It
     /// matches the outcome of is_draw() over all legal moves.
+    #[inline(always)]
     pub fn upcoming_repetition(&self, ply: i32) -> bool {
         let st = self.st();
         let end = st.rule50.min(st.plies_from_null);

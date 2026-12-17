@@ -305,6 +305,13 @@ impl TranspositionTable {
         mul_hi64(key, self.table.len() as u64) as usize
     }
 
+    /// Asks for the cluster of a key in the cache, as C++ does before a
+    /// move. Changes no result.
+    #[inline(always)]
+    pub fn prefetch(&self, key: Key) {
+        crate::misc::prefetch(&self.table[self.cluster_index(key)]);
+    }
+
     /// `probe(key)`: whether the entry of the key holds data, a copy of it,
     /// and the writer of that entry; without a match, `false`, empty data, and
     /// the writer of the least valuable entry of the cluster (its depth minus
