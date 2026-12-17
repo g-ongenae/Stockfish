@@ -2,10 +2,11 @@
 
 The Rust port targets low-capability devices and must stay bit-identical
 to the C++ engine at `43e01e07` (bench 3464885).
-On the Pentium G3450 the SSE4.1 build in M3c reached 67.4% of the
-optimized C++ oracle's throughput (253,532 versus 376,288 nodes/s).
-Reaching twice that C++ result would require 752,576 nodes/s, about
-2.97 times the measured Rust throughput.
+On the Pentium G3450 the SSE4.1 build after M5 reaches 97.6% of the
+optimized C++ oracle's search throughput (362,056 versus 370,900 nodes/s)
+and the same process CPU throughput and wall time on `bench` (100.1% and
+100.2%: the port starts faster). Reaching twice that C++ result would
+require about 2.05 times the measured Rust throughput.
 
 | Milestone | What | Status |
 | --- | --- | --- |
@@ -18,6 +19,7 @@ Reaching twice that C++ result would require 752,576 nodes/s, about
 | M3a | Word-level NNUE input detection | merged in [#26](https://github.com/g-ongenae/Stockfish/pull/26) |
 | M3 | Target-specific SIMD | SSE CI [#27](https://github.com/g-ongenae/Stockfish/pull/27) and sparse layer [#28](https://github.com/g-ongenae/Stockfish/pull/28) merged |
 | M4 | Search work | move scoring measured, prefetch experiments complete |
+| M5 | The SSSE3 kernels and memory accesses of C++ | 97.6% of C++ (engine nps), 100% (CPU, wall) |
 | Gates | Bit parity on every change | standing rule |
 | Stretch | 2x the optimized C++ | open |
 
@@ -266,6 +268,53 @@ The effect is small and wall times varied. Repeat on other targets.
 Next, measure the cost of initializing the two 288-entry row lists
 in `apply_combined`. Test smaller lists for common updates and keep
 full capacity for larger updates.
+
+## M5: the SSSE3 kernels and memory accesses of C++
+
+Branch `perf/parity-ssse3-layers`, from `169f41e5`. Each step kept bench
+3464885; the medians are engine nodes/s of `bench_compare.py` on CPU 0 of
+the Pentium G3450 (SSE4.1 build, one warm-up, three to eight rounds).
+
+| Change | Effect |
+| --- | --- |
+| Layer stack with the SSSE3 kernels of C++ (`layers/ssse3.rs`: 4-byte input chunks, `pmaddubsw` + `pmaddwd`, the chunked weight order) | +12.5% |
+| Accumulator rows applied in pairs (`accumulator/ssse3.rs`, `USE_PAIRED_WIDENING_ADD`) | +5.7% |
+| Transform and activations with SSE2 (`nnue/sse2.rs`) | +3% |
+| Threat weight rows prefetched while listing them | +0.7% |
+| `ValueList` slots left uninitialized (`MaybeUninit`) | +2.5 to 3.3% |
+| TT cluster prefetch, both perspectives listed in one pass | +0.9% |
+| Refresh and hybrid update in one tiled pass; accumulators aligned to 64 | +1% |
+| Pawn and correction history prefetches of C++ | no measurable change |
+| `scale_evaluation`, `Network::evaluate`, `layer_stack`, `update_slider_blockers`, `upcoming_repetition` always inlined | +0.7% |
+
+Final, six rounds: C++ 370,900 nodes/s, base 270,204 (0.729), branch
+362,056 (0.976); nodes per CPU second 1.001 and wall time 1.002 of C++.
+The portable build gained 5.8% (215,531 to 227,952 nodes/s, three rounds).
+The full gates (`full`, `lines-full`, `trace-uci-full`, `trace-full`) pass
+on the SSE4.1 build, and all but `trace-full` on the portable build.
+
+Clock profiles (gprofng) put the NNUE at about 7.0 s of `bench` in both
+engines; the rest takes 2.6 to 2.7 s in Rust against 2.2 s in C++, spread
+over the search, the move picker and the position.
+
+Measured and rejected:
+
+- Feature transformer rows aligned to 64 bytes, as C++: -2%. glibc places
+  these large blocks 16 bytes past a page, and that offset is the fastest
+  measured (32 and 48 also -2%): the last 16-byte load of a tile touches the
+  next cache line of the row early.
+- Prefetching whole threat rows when listing them (T0 or T2): -5%; the
+  next tile inside the kernel: -7%. The updates are bound by memory.
+- 2 MB aligned `MADV_HUGEPAGE` allocations of 2 MB and more: -1.6%; of the
+  tables other than the network only: no change.
+- `StateInfo` padded to 256 bytes (a shift instead of a multiply per
+  access): -0.6%, within noise.
+- `-C llvm-args=-inline-threshold=600`: +1.0%, no more than the inlining
+  above; 1200 and 2500 slower.
+- Inlining the feature index functions as well: no change.
+
+Rounds of the same binaries vary by about 1% between sessions, and by much
+more when another process runs: check the load average before measuring.
 
 ## Bit parity gates
 
