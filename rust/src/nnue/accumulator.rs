@@ -19,9 +19,9 @@ mod rows;
 mod ssse3;
 
 use refresh::{update_accumulator_hybrid, update_accumulator_refresh_cache};
-use rows::{apply_rows, push_psq_rows, push_threat_rows, refresh_rows, rows};
 #[cfg(test)]
 use rows::{add_row, sub_row};
+use rows::{apply_rows, push_psq_rows, push_threat_rows, refresh_rows, rows};
 
 type Acc = [i16; L1];
 
@@ -229,7 +229,12 @@ fn update_accumulator_incremental_both(
             [&mut *w_added, &mut *b_added],
             weights,
         );
-        pp_3wide::append_changed_indices_both(ksq, &dirties.dirty_pawn_pairs, [w_removed, b_removed], [w_added, b_added]);
+        pp_3wide::append_changed_indices_both(
+            ksq,
+            &dirties.dirty_pawn_pairs,
+            [w_removed, b_removed],
+            [w_added, b_added],
+        );
     }
     for c in [WHITE, BLACK] {
         let i = c as usize;

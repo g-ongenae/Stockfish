@@ -150,4 +150,3 @@ pub(super) fn push_threat_rows<'w>(rows: &mut Rows<'w>, list: &ThreatIndexList, 
         rows.push(ft.threat_row(i));
     }
 }
-
