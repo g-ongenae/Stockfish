@@ -14,6 +14,8 @@ use crate::position::Position;
 use crate::types::*;
 
 mod refresh;
+#[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "ssse3"))]
+mod ssse3;
 
 use refresh::{update_accumulator_hybrid, update_accumulator_refresh_cache};
 
@@ -167,6 +169,10 @@ const _: () = assert!(L1 % TILE == 0);
 /// read and written once whatever the number of rows (the tiling of C++).
 #[inline]
 fn apply_rows(dst: &mut Acc, src: &Acc, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) {
+    // SAFETY: two accumulators of L1 lanes.
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "ssse3"))]
+    return unsafe { ssse3::apply_rows(dst.as_mut_ptr(), src.as_ptr(), subs, adds) };
+    #[allow(unreachable_code)]
     for t in (0..L1).step_by(TILE) {
         let mut tile: [i16; TILE] = src[t..t + TILE].try_into().unwrap();
         for row in subs {
@@ -188,8 +194,18 @@ fn apply_rows(dst: &mut Acc, src: &Acc, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) 
 /// The same in place.
 #[inline]
 fn apply_rows_in_place(acc: &mut Acc, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) {
-    let src = *acc;
-    apply_rows(acc, &src, subs, adds);
+    // SAFETY: one accumulator of L1 lanes, which the kernel reads a tile
+    // at a time before writing it.
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "ssse3"))]
+    return unsafe {
+        let p = acc.as_mut_ptr();
+        ssse3::apply_rows(p, p, subs, adds)
+    };
+    #[allow(unreachable_code)]
+    {
+        let src = *acc;
+        apply_rows(acc, &src, subs, adds);
+    }
 }
 
 #[inline]
