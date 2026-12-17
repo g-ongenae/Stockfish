@@ -22,16 +22,19 @@ use refresh::{update_accumulator_hybrid, update_accumulator_refresh_cache};
 type Acc = [i16; L1];
 
 /// The result of the affine transformation of the input features, per
-/// perspective.
+/// perspective. Aligned to a cache line as in C++: measured faster.
 #[derive(Clone)]
+#[repr(C, align(64))]
 pub struct Accumulator {
     pub accumulation: [Acc; COLOR_NB],
     pub computed: [bool; COLOR_NB],
 }
 
 /// An entry of the refresh cache: the piece-square part of an accumulator
-/// (with the biases) for the pieces it was last computed for.
+/// (with the biases) for the pieces it was last computed for. Aligned to a
+/// cache line as in C++.
 #[derive(Clone)]
+#[repr(C, align(64))]
 pub struct Entry {
     pub accumulation: Acc,
     pub pieces: [Piece; SQUARE_NB],
@@ -111,14 +114,14 @@ impl Default for AccumulatorStack {
 // ---------------------------------------------------------------------------
 // Applying feature rows
 
-#[inline(always)]
+#[cfg(test)]
 fn add_row(acc: &mut Acc, row: &[i8; L1]) {
     for (a, &w) in acc.iter_mut().zip(row.iter()) {
         *a = a.wrapping_add(w as i16);
     }
 }
 
-#[inline(always)]
+#[cfg(test)]
 fn sub_row(acc: &mut Acc, row: &[i8; L1]) {
     for (a, &w) in acc.iter_mut().zip(row.iter()) {
         *a = a.wrapping_sub(w as i16);
@@ -200,6 +203,40 @@ fn apply_rows_in_place(acc: &mut Acc, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) {
     }
 }
 
+/// The refresh of an accumulator from a cache entry: the entry brought up
+/// to date (entry = entry - Σ entry_subs + Σ entry_adds), then
+/// dst = entry + plus - minus - Σ subs + Σ adds, `plus` and `minus` being
+/// whole accumulators when given. One pass over the lanes with SSSE3, as
+/// C++.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn refresh_rows(
+    entry: &mut Acc,
+    entry_subs: &[&[i8; L1]],
+    entry_adds: &[&[i8; L1]],
+    delta: Option<(&Acc, &Acc)>,
+    dst: &mut Acc,
+    subs: &[&[i8; L1]],
+    adds: &[&[i8; L1]],
+) {
+    // SAFETY: accumulators of L1 lanes; `dst`, borrowed mutably, overlaps
+    // none of the others.
+    #[cfg(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "ssse3"))]
+    return unsafe {
+        let delta = delta.map(|(plus, minus)| (plus.as_ptr(), minus.as_ptr()));
+        ssse3::refresh_rows(entry.as_mut_ptr(), entry_subs, entry_adds, delta, dst.as_mut_ptr(), subs, adds)
+    };
+    #[allow(unreachable_code)]
+    {
+        apply_rows_in_place(entry, entry_subs, entry_adds);
+        apply_rows(dst, entry, subs, adds);
+        if let Some((plus, minus)) = delta {
+            add_acc(dst, plus);
+            sub_acc(dst, minus);
+        }
+    }
+}
+
 #[inline]
 fn push_psq_rows<'w>(
     rows: &mut Rows<'w>,
@@ -216,34 +253,6 @@ fn push_psq_rows<'w>(
 fn push_threat_rows<'w>(rows: &mut Rows<'w>, list: &ThreatIndexList, ft: &'w FeatureTransformer) {
     for &i in list.as_slice() {
         rows.push(ft.threat_row(i));
-    }
-}
-
-/// Removes then adds piece-square rows of a block.
-#[inline]
-fn apply_psq_features(
-    acc: &mut Acc,
-    removed: &k32h3::IndexList,
-    added: &k32h3::IndexList,
-    ft: &FeatureTransformer,
-    block: usize,
-) {
-    for &i in removed.as_slice() {
-        sub_row(acc, ft.psq_row(block, i));
-    }
-    for &i in added.as_slice() {
-        add_row(acc, ft.psq_row(block, i));
-    }
-}
-
-#[inline]
-fn apply_threat_features<const SIGN: i32>(acc: &mut Acc, list: &ThreatIndexList, ft: &FeatureTransformer) {
-    for &i in list.as_slice() {
-        if SIGN > 0 {
-            add_row(acc, ft.threat_row(i));
-        } else {
-            sub_row(acc, ft.threat_row(i));
-        }
     }
 }
 

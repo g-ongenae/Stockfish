@@ -39,24 +39,77 @@ type Tile = [__m128i; REGS];
 /// this module.
 #[inline]
 pub(super) unsafe fn apply_rows(dst: *mut i16, src: *const i16, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) {
-    let (sub_odd, add_odd) = (subs.chunks_exact(2).remainder().first(), adds.chunks_exact(2).remainder().first());
     for t in (0..L1).step_by(TILE) {
-        let mut tile: Tile = core::array::from_fn(|k| _mm_loadu_si128(src.add(t + 8 * k).cast()));
-        for pair in subs.chunks_exact(2) {
-            apply_pair::<false>(&mut tile, pair[0], pair[1], t);
+        let mut tile = load_tile(src, t);
+        apply_tile(&mut tile, subs, adds, t);
+        store_tile(dst, t, &tile);
+    }
+}
+
+/// The refresh of an accumulator from a cache entry, in one pass as C++:
+/// entry = entry - Σ entry_subs + Σ entry_adds, then
+/// dst = entry + plus - minus - Σ subs + Σ adds, `plus` and `minus` being
+/// whole accumulators when given.
+///
+/// SAFETY: `entry` points to L1 i16 valid for reads and writes, `dst` to L1
+/// i16 valid for writes, `plus` and `minus` to L1 i16 valid for reads, and
+/// `dst` overlaps none of the others; SSSE3 is enabled at compile time.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) unsafe fn refresh_rows(
+    entry: *mut i16,
+    entry_subs: &[&[i8; L1]],
+    entry_adds: &[&[i8; L1]],
+    delta: Option<(*const i16, *const i16)>,
+    dst: *mut i16,
+    subs: &[&[i8; L1]],
+    adds: &[&[i8; L1]],
+) {
+    for t in (0..L1).step_by(TILE) {
+        let mut tile = load_tile(entry, t);
+        apply_tile(&mut tile, entry_subs, entry_adds, t);
+        store_tile(entry, t, &tile);
+        if let Some((plus, minus)) = delta {
+            let (plus, minus) = (load_tile(plus, t), load_tile(minus, t));
+            for k in 0..REGS {
+                tile[k] = _mm_sub_epi16(_mm_add_epi16(tile[k], plus[k]), minus[k]);
+            }
         }
-        for pair in adds.chunks_exact(2) {
-            apply_pair::<true>(&mut tile, pair[0], pair[1], t);
-        }
-        match (sub_odd, add_odd) {
-            (Some(sub), Some(add)) => apply_diff(&mut tile, add, sub, t),
-            (Some(sub), None) => apply_single::<false>(&mut tile, sub, t),
-            (None, Some(add)) => apply_single::<true>(&mut tile, add, t),
-            (None, None) => {}
-        }
-        for (k, v) in tile.iter().enumerate() {
-            _mm_storeu_si128(dst.add(t + 8 * k).cast(), *v);
-        }
+        apply_tile(&mut tile, subs, adds, t);
+        store_tile(dst, t, &tile);
+    }
+}
+
+/// SAFETY: needs SSSE3 and `t + TILE <= L1` lanes at `src`.
+#[inline(always)]
+unsafe fn load_tile(src: *const i16, t: usize) -> Tile {
+    core::array::from_fn(|k| _mm_loadu_si128(src.add(t + 8 * k).cast()))
+}
+
+/// SAFETY: needs SSSE3 and `t + TILE <= L1` lanes at `dst`.
+#[inline(always)]
+unsafe fn store_tile(dst: *mut i16, t: usize, tile: &Tile) {
+    for (k, v) in tile.iter().enumerate() {
+        _mm_storeu_si128(dst.add(t + 8 * k).cast(), *v);
+    }
+}
+
+/// tile -= Σ subs, tile += Σ adds, on the lanes from `t`.
+///
+/// SAFETY: needs SSSE3 and `t + TILE <= L1`.
+#[inline(always)]
+unsafe fn apply_tile(tile: &mut Tile, subs: &[&[i8; L1]], adds: &[&[i8; L1]], t: usize) {
+    for pair in subs.chunks_exact(2) {
+        apply_pair::<false>(tile, pair[0], pair[1], t);
+    }
+    for pair in adds.chunks_exact(2) {
+        apply_pair::<true>(tile, pair[0], pair[1], t);
+    }
+    match (subs.chunks_exact(2).remainder().first(), adds.chunks_exact(2).remainder().first()) {
+        (Some(sub), Some(add)) => apply_diff(tile, add, sub, t),
+        (Some(sub), None) => apply_single::<false>(tile, sub, t),
+        (None, Some(add)) => apply_single::<true>(tile, add, t),
+        (None, None) => {}
     }
 }
 

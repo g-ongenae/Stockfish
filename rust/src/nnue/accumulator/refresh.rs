@@ -2,7 +2,7 @@
 //! hybrid update of a king move that keeps its orientation, and the full
 //! refresh from the cache entry of the king square.
 
-use super::{add_acc, apply_psq_features, apply_rows, apply_rows_in_place, apply_threat_features, sub_acc};
+use super::refresh_rows;
 use super::{push_psq_rows, push_threat_rows, rows, AccumulatorCaches, AccumulatorState};
 use crate::bitboard::*;
 use crate::nnue::feature_transformer::FeatureTransformer;
@@ -142,20 +142,28 @@ pub(super) fn update_accumulator_hybrid(
 
     let p = perspective as usize;
 
-    apply_psq_features(&mut new_entry.accumulation, &new_remove, &new_add, ft, psq_block);
-
-    let to_acc = &mut target.acc.accumulation[p];
-    *to_acc = new_entry.accumulation;
+    let (mut entry_subs, mut entry_adds) = (rows(), rows());
+    push_psq_rows(&mut entry_subs, &new_remove, ft, psq_block);
+    push_psq_rows(&mut entry_adds, &new_add, ft, psq_block);
     // Adding the old accumulator adds (most of) the threat and pawn pair
     // weights needed, but also the piece-square weights of the wrong king
-    // bucket: remove the cached ones of the old king square...
-    add_acc(to_acc, &computed.accumulation[p]);
-    sub_acc(to_acc, &old_entry.accumulation);
-    // ... then put back what the old entry lacked: its removed piece-square
-    // features are added back, its added ones removed.
-    apply_psq_features(to_acc, &old_add, &old_remove, ft, psq_block);
-    apply_threat_features::<-1>(to_acc, &thr_removed, ft);
-    apply_threat_features::<1>(to_acc, &thr_added, ft);
+    // bucket: remove the cached ones of the old king square, then put back
+    // what the old entry lacked: its removed piece-square features are added
+    // back, its added ones removed.
+    let (mut subs, mut adds) = (rows(), rows());
+    push_psq_rows(&mut subs, &old_add, ft, psq_block);
+    push_threat_rows(&mut subs, &thr_removed, ft);
+    push_psq_rows(&mut adds, &old_remove, ft, psq_block);
+    push_threat_rows(&mut adds, &thr_added, ft);
+    refresh_rows(
+        &mut new_entry.accumulation,
+        entry_subs.as_slice(),
+        entry_adds.as_slice(),
+        Some((&computed.accumulation[p], &old_entry.accumulation)),
+        &mut target.acc.accumulation[p],
+        subs.as_slice(),
+        adds.as_slice(),
+    );
 
     new_entry.pieces = *current_pieces;
     new_entry.piece_bb = pos.pieces();
@@ -203,9 +211,15 @@ pub(super) fn update_accumulator_refresh_cache(
     let (mut subs, mut adds) = (rows(), rows());
     push_psq_rows(&mut subs, &removed, ft, psq_block);
     push_psq_rows(&mut adds, &added, ft, psq_block);
-    apply_rows_in_place(&mut entry.accumulation, subs.as_slice(), adds.as_slice());
-
     let mut active_rows = rows();
     push_threat_rows(&mut active_rows, &active, ft);
-    apply_rows(&mut accumulator.acc.accumulation[p], &entry.accumulation, &[], active_rows.as_slice());
+    refresh_rows(
+        &mut entry.accumulation,
+        subs.as_slice(),
+        adds.as_slice(),
+        None,
+        &mut accumulator.acc.accumulation[p],
+        &[],
+        active_rows.as_slice(),
+    );
 }
