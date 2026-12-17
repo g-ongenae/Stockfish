@@ -313,6 +313,22 @@ impl Position {
         st.threats[pt as usize & 7].get()
     }
 
+    /// `prefetch_key(m)`: the key after a move, for prefetching only: exact
+    /// for ordinary moves, approximate for castling, en passant and
+    /// promotions.
+    #[inline(always)]
+    pub fn prefetch_key(&self, m: Move) -> Key {
+        let z = &keys::ZOBRIST;
+        let (from, to) = (m.from_sq(), m.to_sq());
+        let (pc, captured) = (self.piece_on(from), self.piece_on(to));
+        let k = self.st().key ^ z.side ^ z.psq[captured as usize][to as usize];
+        let k = k ^ z.psq[pc as usize][to as usize] ^ z.psq[pc as usize][from as usize];
+        if captured != NO_PIECE || type_of(pc) == PAWN {
+            return k;
+        }
+        self.adjust_key50::<true>(k)
+    }
+
     /// The key, including its adjustment for the rule50 counter.
     #[inline(always)]
     pub fn key(&self) -> Key {

@@ -279,6 +279,7 @@ impl Worker {
     /// the moves outside the tree).
     #[inline(always)]
     pub(super) fn do_move(&mut self, pos: &mut Position, m: Move, gives_check: bool, capture: bool, ss: usize) {
+        self.tt.prefetch(pos.prefetch_key(m));
         self.counters.nodes.increment();
 
         let dirties = self.accumulator_stack.push(pos);

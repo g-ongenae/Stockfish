@@ -333,6 +333,49 @@ fn update_accumulator_incremental<const FORWARD: bool>(
     target.acc.computed[perspective as usize] = true;
 }
 
+/// `update_accumulator_incremental_both`: both perspectives of `target`
+/// forward from `computed`, the changed features listed in one pass.
+fn update_accumulator_incremental_both(
+    ft: &FeatureTransformer,
+    ksq: [Square; COLOR_NB],
+    psq_block: [usize; COLOR_NB],
+    target: &mut AccumulatorState,
+    computed: &AccumulatorState,
+) {
+    debug_assert!(computed.computed == [true; COLOR_NB] && target.computed == [false; COLOR_NB]);
+
+    let mut psq_removed = [k32h3::IndexList::new(), k32h3::IndexList::new()];
+    let mut psq_added = [k32h3::IndexList::new(), k32h3::IndexList::new()];
+    let mut thr_removed = [ThreatIndexList::new(), ThreatIndexList::new()];
+    let mut thr_added = [ThreatIndexList::new(), ThreatIndexList::new()];
+
+    let dirties = &target.dirties;
+    {
+        let [w_removed, b_removed] = &mut thr_removed;
+        let [w_added, b_added] = &mut thr_added;
+        let weights = &ft.threat_and_pp_weights;
+        full_threats::append_changed_indices_both(
+            ksq,
+            &dirties.dirty_threats,
+            [&mut *w_removed, &mut *b_removed],
+            [&mut *w_added, &mut *b_added],
+            weights,
+        );
+        pp_3wide::append_changed_indices_both(ksq, &dirties.dirty_pawn_pairs, [w_removed, b_removed], [w_added, b_added]);
+    }
+    for c in [WHITE, BLACK] {
+        let i = c as usize;
+        k32h3::append_changed_indices(c, ksq[i], &dirties.dirty_piece, &mut psq_removed[i], &mut psq_added[i]);
+    }
+
+    for c in [WHITE, BLACK] {
+        let i = c as usize;
+        let (pa, pr, ta, tr) = (&psq_added[i], &psq_removed[i], &thr_added[i], &thr_removed[i]);
+        apply_combined(c, ft, &computed.acc, &mut target.acc, pa, pr, ta, tr, psq_block[i]);
+    }
+    target.acc.computed = [true; COLOR_NB];
+}
+
 // ---------------------------------------------------------------------------
 // The stack
 
@@ -506,8 +549,7 @@ impl AccumulatorStack {
     }
 
     /// Catches up the lagging perspective, then updates both along the
-    /// common suffix (`update_accumulator_incremental_both` in C++ computes
-    /// the same two updates in one pass).
+    /// common suffix.
     fn forward_update_incremental_both(
         &mut self,
         pos: &Position,
@@ -533,8 +575,8 @@ impl AccumulatorStack {
         }
         for next in shared_begin + 1..self.size {
             let (below, above) = self.accumulators.split_at_mut(next);
-            update_accumulator_incremental::<true>(WHITE, ft, white_ksq, white_block, &mut above[0], &below[next - 1]);
-            update_accumulator_incremental::<true>(BLACK, ft, black_ksq, black_block, &mut above[0], &below[next - 1]);
+            let (ksq, block) = ([white_ksq, black_ksq], [white_block, black_block]);
+            update_accumulator_incremental_both(ft, ksq, block, &mut above[0], &below[next - 1]);
         }
 
         debug_assert!(self.latest().computed[WHITE as usize] && self.latest().computed[BLACK as usize]);
