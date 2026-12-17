@@ -100,10 +100,10 @@ pub(super) fn update_accumulator_hybrid(
 
     // "Remove" means removing from the cache entry, "add" adding to it, to
     // get the wanted accumulator.
-    let mut old_remove = k32h3::IndexList::new(0);
-    let mut old_add = k32h3::IndexList::new(0);
-    let mut new_remove = k32h3::IndexList::new(0);
-    let mut new_add = k32h3::IndexList::new(0);
+    let mut old_remove = k32h3::IndexList::new();
+    let mut old_add = k32h3::IndexList::new();
+    let mut new_remove = k32h3::IndexList::new();
+    let mut new_add = k32h3::IndexList::new();
 
     append_changed_psq_indices(
         perspective,
@@ -127,8 +127,8 @@ pub(super) fn update_accumulator_hybrid(
     );
 
     // Also the pawn pair indices
-    let mut thr_removed = ThreatIndexList::new(0);
-    let mut thr_added = ThreatIndexList::new(0);
+    let mut thr_removed = ThreatIndexList::new();
+    let mut thr_added = ThreatIndexList::new();
     let dirties = &target.dirties;
     full_threats::append_changed_indices(
         perspective,
@@ -176,8 +176,8 @@ pub(super) fn update_accumulator_refresh_cache(
     let psq_block = k32h3::block(pos, perspective);
     let ksq = pos.king_square(perspective);
     let entry = &mut cache.entries[AccumulatorCaches::index(psq_block, ksq, perspective)];
-    let mut removed = k32h3::IndexList::new(0);
-    let mut added = k32h3::IndexList::new(0);
+    let mut removed = k32h3::IndexList::new();
+    let mut added = k32h3::IndexList::new();
 
     append_changed_psq_indices(
         perspective,
@@ -193,7 +193,7 @@ pub(super) fn update_accumulator_refresh_cache(
     entry.piece_bb = pos.pieces();
     entry.pieces = *pos.piece_array();
 
-    let mut active = ThreatIndexList::new(0);
+    let mut active = ThreatIndexList::new();
     full_threats::append_active_indices(perspective, pos, &mut active);
     pp_3wide::append_active_indices(perspective, pos, &mut active);
 

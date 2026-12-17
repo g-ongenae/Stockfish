@@ -1,5 +1,7 @@
 //! Port of the parts of `src/misc.h` the position needs.
 
+use std::mem::MaybeUninit;
+
 /// xorshift64star pseudo-random number generator, as in C++ (`PRNG`). It
 /// seeds the Zobrist keys and the magic search, so it must give the same
 /// sequence: the magics only change the table layout, but the keys are output.
@@ -28,17 +30,26 @@ impl Prng {
     }
 }
 
-/// A list of at most N values on the stack, `ValueList` in C++.
+/// A list of at most N values on the stack, `ValueList` in C++. As in C++, the
+/// slots past the end are left uninitialized, so that making a list costs
+/// nothing whatever N.
 #[derive(Clone)]
 pub struct ValueList<T: Copy, const N: usize> {
-    values: [T; N],
+    values: [MaybeUninit<T>; N],
     size: usize,
+}
+
+impl<T: Copy, const N: usize> Default for ValueList<T, N> {
+    #[inline(always)]
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<T: Copy, const N: usize> ValueList<T, N> {
     #[inline(always)]
-    pub fn new(fill: T) -> Self {
-        ValueList { values: [fill; N], size: 0 }
+    pub fn new() -> Self {
+        ValueList { values: [const { MaybeUninit::uninit() }; N], size: 0 }
     }
 
     #[inline(always)]
@@ -59,7 +70,7 @@ impl<T: Copy, const N: usize> ValueList<T, N> {
     /// Panics on overflow, where C++ only asserts.
     #[inline(always)]
     pub fn push(&mut self, v: T) {
-        self.values[self.size] = v;
+        self.values[self.size] = MaybeUninit::new(v);
         self.size += 1;
     }
 
@@ -76,7 +87,10 @@ impl<T: Copy, const N: usize> ValueList<T, N> {
 
     #[inline(always)]
     pub fn as_slice(&self) -> &[T] {
-        &self.values[..self.size]
+        let values = &self.values[..self.size];
+        // SAFETY: push initialized the first `size` slots, and MaybeUninit<T>
+        // has the layout of T.
+        unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len()) }
     }
 }
 

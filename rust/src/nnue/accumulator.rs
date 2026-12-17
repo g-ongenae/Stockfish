@@ -141,18 +141,10 @@ fn sub_acc(acc: &mut Acc, other: &Acc) {
 
 /// A list of weight rows to apply, at most a full refresh: 32 piece-square
 /// rows plus 256 threat and pawn pair rows.
-type Rows<'w, const N: usize = FULL_ROWS> = crate::misc::ValueList<&'w [i8; L1], N>;
-const FULL_ROWS: usize = 288;
-
-/// Rows a side of an incremental update in its short lists, so that most
-/// updates do not initialize the unused slots of two full lists. An update
-/// with more rows on either side takes the full lists.
-const SMALL_ROWS: usize = 32;
-
-static ZERO_ROW: [i8; L1] = [0; L1];
+type Rows<'w> = crate::misc::ValueList<&'w [i8; L1], 288>;
 
 fn rows<'w>() -> Rows<'w> {
-    Rows::new(&ZERO_ROW)
+    Rows::new()
 }
 
 /// Lanes of an accumulator updated at a time, a tile being kept in registers
@@ -209,8 +201,8 @@ fn apply_rows_in_place(acc: &mut Acc, subs: &[&[i8; L1]], adds: &[&[i8; L1]]) {
 }
 
 #[inline]
-fn push_psq_rows<'w, const N: usize>(
-    rows: &mut Rows<'w, N>,
+fn push_psq_rows<'w>(
+    rows: &mut Rows<'w>,
     list: &k32h3::IndexList,
     ft: &'w FeatureTransformer,
     block: usize,
@@ -221,7 +213,7 @@ fn push_psq_rows<'w, const N: usize>(
 }
 
 #[inline]
-fn push_threat_rows<'w, const N: usize>(rows: &mut Rows<'w, N>, list: &ThreatIndexList, ft: &'w FeatureTransformer) {
+fn push_threat_rows<'w>(rows: &mut Rows<'w>, list: &ThreatIndexList, ft: &'w FeatureTransformer) {
     for &i in list.as_slice() {
         rows.push(ft.threat_row(i));
     }
@@ -273,32 +265,12 @@ fn apply_combined(
     debug_assert!(psq_added.len() == 1 || psq_added.len() == 2);
 
     let (src, dst) = (&from.accumulation[perspective as usize], &mut to.accumulation[perspective as usize]);
-    let (removed, added) = ((psq_removed, thr_removed), (psq_added, thr_added));
-    let n = (psq_removed.len() + thr_removed.len()).max(psq_added.len() + thr_added.len());
-    if n <= SMALL_ROWS {
-        apply_combined_rows::<SMALL_ROWS>(ft, src, dst, removed, added, psq_block);
-    } else {
-        apply_combined_rows::<FULL_ROWS>(ft, src, dst, removed, added, psq_block);
-    }
-}
-
-/// `apply_combined` with lists of at most N rows a side.
-#[inline(always)]
-fn apply_combined_rows<const N: usize>(
-    ft: &FeatureTransformer,
-    from: &Acc,
-    to: &mut Acc,
-    (psq_removed, thr_removed): (&k32h3::IndexList, &ThreatIndexList),
-    (psq_added, thr_added): (&k32h3::IndexList, &ThreatIndexList),
-    psq_block: usize,
-) {
-    let mut subs = Rows::<N>::new(&ZERO_ROW);
-    let mut adds = Rows::<N>::new(&ZERO_ROW);
+    let (mut subs, mut adds) = (rows(), rows());
     push_psq_rows(&mut subs, psq_removed, ft, psq_block);
     push_threat_rows(&mut subs, thr_removed, ft);
     push_psq_rows(&mut adds, psq_added, ft, psq_block);
     push_threat_rows(&mut adds, thr_added, ft);
-    apply_rows(to, from, subs.as_slice(), adds.as_slice());
+    apply_rows(dst, src, subs.as_slice(), adds.as_slice());
 }
 
 /// Computes the accumulator of `target` from the computed one of the state
@@ -315,10 +287,10 @@ fn update_accumulator_incremental<const FORWARD: bool>(
     debug_assert!(computed.computed[perspective as usize]);
     debug_assert!(!target.computed[perspective as usize]);
 
-    let mut psq_removed = k32h3::IndexList::new(0);
-    let mut psq_added = k32h3::IndexList::new(0);
-    let mut thr_removed = ThreatIndexList::new(0);
-    let mut thr_added = ThreatIndexList::new(0);
+    let mut psq_removed = k32h3::IndexList::new();
+    let mut psq_added = k32h3::IndexList::new();
+    let mut thr_removed = ThreatIndexList::new();
+    let mut thr_added = ThreatIndexList::new();
 
     let dirties = if FORWARD { &target.dirties } else { &computed.dirties };
 
@@ -600,8 +572,8 @@ mod tests {
         ft
     }
 
-    /// Compare with applying rows one by one at the short-list boundary
-    /// and with all 256 threats plus two piece-square rows on either side.
+    /// Compare with applying rows one by one, with odd and even numbers of
+    /// rows on either side, up to all 256 threats plus two piece-square rows.
     #[test]
     fn apply_combined_short_and_full_lists() {
         let threat_ids: Vec<u16> = (0..256).map(|i| i * 97 + 5).collect();
@@ -611,10 +583,10 @@ mod tests {
             *a = (i as i16).wrapping_mul(311);
         }
         for (n_sub, n_add) in [(32, 32), (33, 32), (32, 33), (33, 33), (3, 2), (2, 34), (258, 2), (2, 258)] {
-            let mut psq_removed = k32h3::IndexList::new(0);
-            let mut psq_added = k32h3::IndexList::new(0);
-            let mut thr_removed = ThreatIndexList::new(0);
-            let mut thr_added = ThreatIndexList::new(0);
+            let mut psq_removed = k32h3::IndexList::new();
+            let mut psq_added = k32h3::IndexList::new();
+            let mut thr_removed = ThreatIndexList::new();
+            let mut thr_added = ThreatIndexList::new();
             [3, 40].iter().for_each(|&i| psq_removed.push(i));
             [77, 101].iter().for_each(|&i| psq_added.push(i));
             threat_ids[..n_sub - 2].iter().for_each(|&i| thr_removed.push(i));

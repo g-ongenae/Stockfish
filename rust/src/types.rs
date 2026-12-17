@@ -387,7 +387,7 @@ pub struct DirtyThreats {
 
 impl Default for DirtyThreats {
     fn default() -> Self {
-        DirtyThreats { list: crate::misc::ValueList::new(DirtyThreat(0)) }
+        DirtyThreats { list: crate::misc::ValueList::new() }
     }
 }
 

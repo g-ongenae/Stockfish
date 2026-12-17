@@ -48,8 +48,8 @@ impl Worker {
         let mut value: Value;
         let mut capture: bool;
 
-        let mut captures_searched = SearchedList::new(Move::none());
-        let mut quiets_searched = SearchedList::new(Move::none());
+        let mut captures_searched = SearchedList::new();
+        let mut quiets_searched = SearchedList::new();
 
         let mut best_value = -VALUE_INFINITE;
         // (lowered only by the tablebase probe of step 7, not ported)
