@@ -2,6 +2,24 @@
 
 use std::mem::MaybeUninit;
 
+/// `prefetch(addr)`: asks for the cache line of `addr` in the closest cache,
+/// as C++ does before it reads it. Changes no result; a no-op where the
+/// instruction is not enabled at compile time.
+#[inline(always)]
+pub fn prefetch<T>(addr: *const T) {
+    // SAFETY: a prefetch does not access memory, whatever the address.
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(addr.cast())
+    };
+    #[cfg(all(target_arch = "x86", target_feature = "sse"))]
+    unsafe {
+        core::arch::x86::_mm_prefetch::<{ core::arch::x86::_MM_HINT_T0 }>(addr.cast())
+    };
+    #[cfg(not(all(any(target_arch = "x86_64", target_arch = "x86"), target_feature = "sse")))]
+    let _ = addr;
+}
+
 /// xorshift64star pseudo-random number generator, as in C++ (`PRNG`). It
 /// seeds the Zobrist keys and the magic search, so it must give the same
 /// sequence: the magics only change the table layout, but the keys are output.

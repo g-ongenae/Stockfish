@@ -4,6 +4,8 @@
 use super::{Position, StateInfo, ZOBRIST};
 use crate::attacks::*;
 use crate::bitboard::*;
+use crate::history::SharedHistories;
+use crate::misc::prefetch;
 use crate::types::*;
 
 impl Position {
@@ -114,7 +116,7 @@ impl Position {
     /// `do_move(m, newSt, givesCheck, ...)` without the NNUE bookkeeping.
     #[inline]
     pub fn do_move_gc(&mut self, m: Move, gives_check: bool) {
-        self.do_move_impl(m, gives_check, None);
+        self.do_move_impl(m, gives_check, None, None);
     }
 
     /// `do_move(m, newSt, givesCheck, dirties)`: also records in `dirties`
@@ -122,10 +124,24 @@ impl Position {
     /// threats that change and the pawns before and after the move).
     #[inline]
     pub fn do_move_dirties(&mut self, m: Move, gives_check: bool, dirties: &mut Dirties) {
-        self.do_move_impl(m, gives_check, Some(dirties));
+        self.do_move_impl(m, gives_check, Some(dirties), None);
     }
 
-    fn do_move_impl(&mut self, m: Move, gives_check: bool, mut dirties: Option<&mut Dirties>) {
+    /// `do_move(m, newSt, givesCheck, dirties, history)` of the search: also
+    /// asks for the entries of the shared histories of the new position in
+    /// the cache, as soon as its keys are known, as C++ does.
+    #[inline]
+    pub fn do_move_history(&mut self, m: Move, gives_check: bool, dirties: &mut Dirties, history: &SharedHistories) {
+        self.do_move_impl(m, gives_check, Some(dirties), Some(history));
+    }
+
+    fn do_move_impl(
+        &mut self,
+        m: Move,
+        gives_check: bool,
+        mut dirties: Option<&mut Dirties>,
+        history: Option<&SharedHistories>,
+    ) {
         debug_assert!(m.is_ok());
 
         let mut k = self.st().key ^ ZOBRIST.side;
@@ -303,6 +319,14 @@ impl Position {
         }
 
         self.st_mut().key = k;
+
+        if let Some(history) = history {
+            prefetch(&history.pawn_entry(self)[pc as usize][to as usize]);
+            prefetch(history.pawn_correction_entry(self));
+            prefetch(history.minor_piece_correction_entry(self));
+            prefetch(history.nonpawn_correction_entry::<WHITE>(self));
+            prefetch(history.nonpawn_correction_entry::<BLACK>(self));
+        }
 
         // Move the piece. The tricky Chess960 castling is handled earlier
         if m.type_of() != CASTLING {

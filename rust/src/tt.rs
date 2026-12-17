@@ -309,14 +309,7 @@ impl TranspositionTable {
     /// move. Changes no result.
     #[inline(always)]
     pub fn prefetch(&self, key: Key) {
-        let cluster: *const Cluster = &self.table[self.cluster_index(key)];
-        // SAFETY: a prefetch does not access memory.
-        #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
-        unsafe {
-            core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(cluster.cast())
-        };
-        #[cfg(not(all(target_arch = "x86_64", target_feature = "sse")))]
-        let _ = cluster;
+        crate::misc::prefetch(&self.table[self.cluster_index(key)]);
     }
 
     /// `probe(key)`: whether the entry of the key holds data, a copy of it,
