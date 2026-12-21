@@ -68,12 +68,17 @@ struct TTEntry {
 impl TTEntry {
     #[inline(always)]
     fn read(&self) -> TTData {
+        self.read_with_depth(self.depth8.load(Relaxed))
+    }
+
+    #[inline(always)]
+    fn read_with_depth(&self, depth: u8) -> TTData {
         let gb = self.gen_bound8.load(Relaxed);
         TTData {
             mv: Move(self.move16.load(Relaxed)),
             value: self.value16.load(Relaxed) as Value,
             eval: self.eval16.load(Relaxed) as Value,
-            depth: DEPTH_NONE + self.depth8.load(Relaxed) as Depth,
+            depth: DEPTH_NONE + depth as Depth,
             bound: (gb & BOUND_MASK) >> BOUND_SHIFT,
             is_pv: gb & PV_MASK != 0,
         }
@@ -94,6 +99,7 @@ impl TTEntry {
 }
 
 /// `Cluster`: the packed 21-bit keys of the three entries, then the entries.
+/// Align each 32-byte cluster so it fits within a 64-byte cache line.
 ///
 /// The keys word is read and written whole, as C++'s `RelaxedAtomic<u64>`:
 /// the key of the middle entry spans both of its 32-bit halves, so a reader
@@ -105,6 +111,7 @@ impl TTEntry {
 /// `std::atomic<u64>` is there (a lock of libatomic); the feature
 /// `counter32` selects that form on any target, to test it.
 #[derive(Default)]
+#[repr(align(32))]
 pub struct Cluster {
     #[cfg(all(target_has_atomic = "64", not(feature = "counter32")))]
     keys: std::sync::atomic::AtomicU64,
@@ -333,7 +340,9 @@ impl TranspositionTable {
 
         if matches != 0 {
             let i = (matches.trailing_zeros() >> 4) as usize - 1;
-            return (tte[i].is_occupied(), tte[i].read(), TTWriter { cluster: ci, index: i });
+            let entry = &tte[i];
+            let depth = entry.depth8.load(Relaxed);
+            return (depth != 0, entry.read_with_depth(depth), TTWriter { cluster: ci, index: i });
         }
 
         // Find an entry to be replaced according to the replacement strategy

@@ -121,31 +121,24 @@ impl Worker {
         } else {
             let correction_value = self.correction_value(pos, ss);
 
-            if tt_hit {
-                // Never assume anything about values stored in TT
-                unadjusted_static_eval = tt_data.eval;
-
-                if !is_valid(unadjusted_static_eval) {
-                    unadjusted_static_eval = self.evaluate(pos);
-                }
-
-                best_value = to_corrected_static_eval(unadjusted_static_eval, correction_value);
-                self.stack[ss].static_eval = best_value;
-
-                // ttValue can be used as a better position evaluation
-                if is_valid(tt_data.value)
-                    && !is_decisive(tt_data.value)
-                    && (tt_data.bound & (if tt_data.value > best_value { BOUND_LOWER } else { BOUND_UPPER })) != 0
-                {
-                    best_value = tt_data.value;
-                }
+            // Never assume anything about values stored in TT.
+            unadjusted_static_eval = if tt_hit && is_valid(tt_data.eval) {
+                tt_data.eval
             } else {
-                unadjusted_static_eval = self.evaluate(pos);
-                best_value = to_corrected_static_eval(unadjusted_static_eval, correction_value);
-                self.stack[ss].static_eval = best_value;
+                self.evaluate(pos)
+            };
+            let static_eval = to_corrected_static_eval(unadjusted_static_eval, correction_value);
+            self.stack[ss].static_eval = static_eval;
+            best_value = static_eval;
+
+            // ttValue can be used as a better position evaluation.
+            if is_valid(tt_data.value)
+                && !is_decisive(tt_data.value)
+                && (tt_data.bound & (if tt_data.value > best_value { BOUND_LOWER } else { BOUND_UPPER })) != 0
+            {
+                best_value = tt_data.value;
             }
 
-            let static_eval = self.stack[ss].static_eval;
             trace!(self, TRACE, qsearch_eval(unadjusted_static_eval, static_eval, best_value, correction_value));
 
             // Stand pat. Return immediately if static value is at least beta
