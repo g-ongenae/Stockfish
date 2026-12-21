@@ -122,11 +122,7 @@ impl Worker {
             let correction_value = self.correction_value(pos, ss);
 
             // Never assume anything about values stored in TT.
-            unadjusted_static_eval = if tt_hit && is_valid(tt_data.eval) {
-                tt_data.eval
-            } else {
-                self.evaluate(pos)
-            };
+            unadjusted_static_eval = if tt_hit && is_valid(tt_data.eval) { tt_data.eval } else { self.evaluate(pos) };
             let static_eval = to_corrected_static_eval(unadjusted_static_eval, correction_value);
             self.stack[ss].static_eval = static_eval;
             best_value = static_eval;
