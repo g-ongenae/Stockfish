@@ -7,6 +7,7 @@
 #[macro_use]
 pub mod searchtrace;
 
+pub mod analysis;
 pub mod attacks;
 pub mod benchmark;
 pub mod bitboard;

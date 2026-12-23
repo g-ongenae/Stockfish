@@ -206,15 +206,19 @@ impl TranspositionTable {
     /// clusters is computed in `usize` as in C++ (`MaxHashMB` keeps it from
     /// overflowing on 32-bit targets).
     pub fn new(mb_size: usize) -> TranspositionTable {
-        let cluster_count = mb_size * 1024 * 1024 / std::mem::size_of::<Cluster>();
-        let mut table = Vec::new();
-        if table.try_reserve_exact(cluster_count).is_err() {
+        Self::try_new(mb_size).unwrap_or_else(|_| {
             eprintln!("Failed to allocate {mb_size}MB for transposition table.");
             std::process::exit(1);
-        }
+        })
+    }
+
+    pub(crate) fn try_new(mb_size: usize) -> Result<Self, std::collections::TryReserveError> {
+        let cluster_count = mb_size * 1024 * 1024 / std::mem::size_of::<Cluster>();
+        let mut table = Vec::new();
+        table.try_reserve_exact(cluster_count)?;
         // Zeroed, as the memset of clear() leaves it in C++
         table.extend(std::iter::repeat_with(Cluster::default).take(cluster_count));
-        TranspositionTable { table: table.into_boxed_slice(), generation8: AtomicU8::new(0) }
+        Ok(TranspositionTable { table: table.into_boxed_slice(), generation8: AtomicU8::new(0) })
     }
 
     /// `clear()`: every entry to zero and the generation to 0, by the
