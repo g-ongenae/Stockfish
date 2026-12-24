@@ -6,6 +6,33 @@ the port must not change the engine's output at all: it reproduces the C++
 engine bit for bit at commit `43e01e07` (bench 3464885), and is checked against
 it with the differential harness of `tests/differential/`.
 
+## In-process analysis
+
+Use `stockfish::analysis::Analyzer` to call the engine from Rust without
+starting a UCI subprocess. Reuse an analyzer to keep its NNUE network,
+worker and 16 MiB hash table loaded.
+
+```rust
+use stockfish::analysis::{Analyzer, SearchLimit};
+use stockfish::uci::{move_to_string, START_FEN};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut analyzer = Analyzer::new("nn-18cd32e11a9c.nnue")?;
+    let result = analyzer.analyze_game(START_FEN, &["e2e4", "e7e5"], false, SearchLimit::Depth(16))?;
+    if let Some(best_move) = result.best_move {
+        println!("{} {:?}", move_to_string(best_move, false), result.score);
+    }
+    Ok(())
+}
+```
+
+`analyze` takes a standard FEN. Use `analyze_game` to supply moves for
+repetition detection, including UCI Chess960 notation when requested, or
+`analyze_position` to preserve an existing position's variant and history.
+Searches block and return a typed score, best move, principal variation and
+statistics. Node and time limits are approximate. Call `clear` between
+unrelated games to reset the search history and hash.
+
 ## What is ported
 
 | Layer | C++ source | Rust | Checked by `dump` members |

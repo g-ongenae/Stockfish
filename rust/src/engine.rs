@@ -66,6 +66,12 @@ impl Drop for Engine {
 
 impl Engine {
     pub fn new() -> Engine {
+        let mut engine = Self::unstarted();
+        engine.resize_threads();
+        engine
+    }
+
+    fn unstarted() -> Engine {
         let mut pos = Position::new();
         pos.set(START_FEN.as_bytes(), false).expect("start position");
 
@@ -97,7 +103,7 @@ impl Engine {
         options.add(UciOption::spin("SyzygyProbeLimit", 7, 0, 7));
         options.add(UciOption::string("EvalFile", EVAL_FILE_DEFAULT_NAME));
 
-        let mut e = Engine {
+        Engine {
             pos,
             options,
             threads: ThreadPool::new(),
@@ -109,9 +115,7 @@ impl Engine {
             verify_output: true,
             numa: NumaState::new(),
             update_context: Arc::new(default_update_context()),
-        };
-        e.resize_threads();
-        e
+        }
     }
 
     pub fn chess960(&self) -> bool {
@@ -284,6 +288,19 @@ impl Engine {
     /// Replaces the callbacks of the search output.
     pub fn set_update_context(&mut self, ctx: UpdateContext) {
         self.set_update_context_arc(Arc::new(ctx));
+    }
+
+    /// Install a network already validated by the in-process analyzer.
+    pub(crate) fn with_analysis_network(network: Network) -> io::Result<Self> {
+        let mut engine = Self::unstarted();
+        engine.initial_network_tried = true;
+        engine.verify_output = false;
+        engine.tt = Arc::new(TranspositionTable::try_new(16).map_err(io::Error::other)?);
+        let network = Arc::new(network);
+        engine.threads.try_set(1, &engine.tt, Some(network.clone()), engine.update_context.clone())?;
+        engine.network = Some((engine.eval_file(), network));
+        engine.numa.set_threads(engine.options.string("NumaPolicy"), 1);
+        Ok(engine)
     }
 
     /// The file of the `EvalFile` option, the default name if empty.

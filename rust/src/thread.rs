@@ -199,7 +199,7 @@ pub struct Thread {
 
 impl Thread {
     /// Launches the thread and waits until it goes to sleep in idle_loop().
-    fn new(worker: Box<Worker>, idx: usize) -> Thread {
+    fn new(worker: Box<Worker>, idx: usize) -> std::io::Result<Thread> {
         let inner = Arc::new(ThreadInner {
             state: Mutex::new(ThreadState { job: None, searching: true, exit: false }),
             cv: Condvar::new(),
@@ -210,13 +210,9 @@ impl Thread {
             std::thread::Builder::new().name(format!("search {idx}")).stack_size(TH_STACK_SIZE).spawn(move || {
                 let _guard = AbortOnPanic;
                 native.idle_loop();
-            });
-        let Ok(handle) = handle else {
-            eprintln!("Failed to create search thread");
-            std::process::exit(1);
-        };
+            })?;
         inner.wait_for_search_finished();
-        Thread { inner, handle: Some(handle) }
+        Ok(Thread { inner, handle: Some(handle) })
     }
 
     pub fn inner(&self) -> &ThreadInner {
@@ -405,6 +401,19 @@ impl ThreadPool {
         network: Option<Arc<Network>>,
         updates: Arc<UpdateContext>,
     ) {
+        if self.try_set(requested, tt, network, updates).is_err() {
+            eprintln!("Failed to create search thread");
+            std::process::exit(1);
+        }
+    }
+
+    pub(crate) fn try_set(
+        &mut self,
+        requested: usize,
+        tt: &Arc<TranspositionTable>,
+        network: Option<Arc<Network>>,
+        updates: Arc<UpdateContext>,
+    ) -> std::io::Result<()> {
         // C++ keeps the generator of the skill level in a static: it
         // survives the threads
         let mut skill_rng = None;
@@ -449,7 +458,7 @@ impl ThreadPool {
                 if let Some(net) = &network {
                     worker.set_network(net.clone());
                 }
-                self.threads.push(Thread::new(worker, thread_id));
+                self.threads.push(Thread::new(worker, thread_id)?);
             }
 
             let helpers: Arc<[Arc<ThreadInner>]> = self.threads[1..].iter().map(|t| t.inner.clone()).collect();
@@ -460,6 +469,7 @@ impl ThreadPool {
 
             self.main_thread().wait_for_search_finished();
         }
+        Ok(())
     }
 
     /// The main worker, once its search has finished.
